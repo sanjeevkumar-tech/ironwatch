@@ -6,6 +6,7 @@ import { AssetsService } from '../assets/assets.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { AuditService } from '../audit/audit.service';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { bmcLookup, verifyTls } from '../../common/utils/bmc-http';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FEATURE_DEFAULTS } from '../organizations/organizations.service';
 
@@ -87,7 +88,7 @@ export class BmcConsoleService implements OnModuleDestroy {
       agent = this.tunnel.httpsAgentFor(asset.agentId, { keepAlive: true, maxSockets: 12 });
     } else {
       await assertDirectBmcAllowed(host);
-      agent = new https.Agent({ rejectUnauthorized: false, keepAlive: true, maxSockets: 12 });
+      agent = new https.Agent({ rejectUnauthorized: verifyTls('REDFISH_VERIFY_SSL'), keepAlive: true, maxSockets: 12, lookup: bmcLookup });
     }
 
     const now = Date.now();

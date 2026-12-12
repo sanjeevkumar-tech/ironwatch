@@ -11,6 +11,9 @@ import { Prisma, ProxmoxVmType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CredentialsService } from '../assets/credentials.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { agentForAddress, assertDirectBmcAllowed, isPrivateAddress } from '../../common/utils/network-policy';
+import { bmcLookup } from '../../common/utils/bmc-http';
 
 export interface AddClusterDto {
   name: string;
@@ -73,7 +76,24 @@ export class ProxmoxService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly credentialsService: CredentialsService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
+
+  /**
+   * Sockets for a cluster's API: through the DC agent whose networks hold its address, otherwise a
+   * direct connection under the same private-address policy as BMCs, re-checked when the name is
+   * resolved (IW-AUD-022). The cluster's "verify certificate" setting applies to direct connections.
+   */
+  private async transport(cluster: { apiUrl: string; verifySsl: boolean; organizationId: string }): Promise<https.Agent> {
+    const host = new URL(cluster.apiUrl).hostname.replace(/^\[|\]$/g, '');
+    if (isPrivateAddress(host)) {
+      const agents = await this.prisma.agent.findMany({ where: { organizationId: cluster.organizationId }, select: { id: true, allowedNetworks: true } });
+      const agent = agentForAddress(agents, host);
+      if (agent) return this.tunnel.httpsAgentFor(agent.id);
+    }
+    await assertDirectBmcAllowed(host);
+    return new https.Agent({ rejectUnauthorized: cluster.verifySsl, lookup: bmcLookup });
+  }
 
   // ── Auth / client ──────────────────────────────────────────────────────────
 
@@ -103,12 +123,17 @@ export class ProxmoxService {
     const { cluster, username, realm, password } = await this.getClusterAuth(clusterId);
     const client = axios.create({
       baseURL: `${cluster.apiUrl}/api2/json`,
-      httpsAgent: new https.Agent({ rejectUnauthorized: cluster.verifySsl }),
+      httpsAgent: await this.transport(cluster),
+      proxy: false,
+      maxRedirects: 0,
       timeout: 15000,
     });
 
     try {
-      const resp = await client.post('/access/ticket', null, { params: { username: `${username}@${realm}`, password } });
+      // In the form body, never the query string: a URL ends up in pveproxy and proxy access logs (IW-AUD-023)
+      const resp = await client.post('/access/ticket', new URLSearchParams({ username: `${username}@${realm}`, password }).toString(), {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
       const auth: ProxmoxTicketAuth = {
         ticket: resp.data.data.ticket,
         csrfPreventionToken: resp.data.data.CSRFPreventionToken,
@@ -127,7 +152,9 @@ export class ProxmoxService {
 
     return axios.create({
       baseURL: `${cluster.apiUrl}/api2/json`,
-      httpsAgent: new https.Agent({ rejectUnauthorized: cluster.verifySsl }),
+      httpsAgent: await this.transport(cluster),
+      proxy: false,
+      maxRedirects: 0,
       timeout: 20000,
       headers: { Cookie: `PVEAuthCookie=${auth.ticket}`, CSRFPreventionToken: auth.csrfPreventionToken },
     });

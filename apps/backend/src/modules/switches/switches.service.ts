@@ -8,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { Tracked } from '../../common/ops/ops-registry';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
-import { bmcLookup } from '../../common/utils/bmc-http';
+import { bmcLookup, verifyTls } from '../../common/utils/bmc-http';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { CredentialsService } from '../assets/credentials.service';
 import type { HwInventory } from '../inventory/inventory.normalizer';
@@ -52,7 +52,7 @@ export class SwitchesService {
       { jsonrpc: '2.0', method: 'runCmds', params: { version: 1, cmds, format: 'json' }, id: 'ironwatch' },
       {
         auth: { username: cred.username ?? '', password },
-        httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false, lookup: bmcLookup }),
+        httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: verifyTls('REDFISH_VERIFY_SSL'), lookup: bmcLookup }),
         proxy: false,
         // The switch answers JSON-RPC itself: a redirect would take the login to another host
         maxRedirects: 0,

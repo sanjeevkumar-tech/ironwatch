@@ -85,3 +85,22 @@ describe('NotificationsService', () => {
     await expect(makeService().sendAlert({ type: 'PAGERDUTY', config: {} }, alert)).rejects.toThrow(/not supported/);
   });
 });
+
+describe('NotificationsService: webhook and Slack URLs stay on the public Internet (IW-AUD-022)', () => {
+  const env = { ...process.env };
+  afterEach(() => {
+    process.env = { ...env };
+  });
+
+  it('refuses http://127.0.0.1 and internal names before anything is sent', async () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.OUTBOUND_ALLOW_PRIVATE;
+    const post = jest.fn();
+    const config = { get: (_k: string, d?: unknown) => d };
+    const svc = new NotificationsService({ post } as never, config as never);
+    await expect(svc.sendWebhook('http://127.0.0.1:3001/api/v1/system', { event: 'test' })).rejects.toThrow(/private or internal address/);
+    await expect(svc.sendSlack('http://redis:6379/', { text: 'x' })).rejects.toThrow(/private or internal address|does not resolve/);
+    await expect(svc.sendWebhook('file:///etc/passwd', { event: 'test' })).rejects.toThrow(/https:\/\/ or http:\/\//);
+    expect(post).not.toHaveBeenCalled();
+  });
+});

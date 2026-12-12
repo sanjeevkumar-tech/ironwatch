@@ -5,7 +5,7 @@ import { promisify } from 'util';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { RedfishService, RedfishPowerAction } from '../redfish/redfish.service';
-import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { resolveDirectBmc } from '../../common/utils/network-policy';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 const execFileAsync = promisify(execFile);
@@ -110,10 +110,11 @@ export class IpmiService {
     if (!host) throw new BadRequestException('Asset has no IPMI/BMC or IP address configured');
 
     // A BMC behind a DC agent is reached through the agent's UDP relay (agent 1.2+, port 623 in its ALLOW_PORTS)
-    if (!asset.agentId) await assertDirectBmcAllowed(host);
+    // ipmitool resolves names itself: give it the address that passed the policy (no DNS rebinding)
+    const target = asset.agentId ? host : await resolveDirectBmc(host);
 
     return {
-      host,
+      host: target,
       username: ipmiCred.username ?? '',
       password: await this.credentialsService.decryptPassword(ipmiCred.id),
       agentId: asset.agentId,

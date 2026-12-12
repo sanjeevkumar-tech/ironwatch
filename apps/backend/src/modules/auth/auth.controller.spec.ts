@@ -312,3 +312,30 @@ describe('AuthController: the web UI keeps the session in cookies only (IW-AUD-0
     expect(res._cookies).toMatchObject({ access_token: 'access.2', refresh_token: 'raw-refresh-2' });
   });
 });
+
+describe('AuthController: the LDAP test cannot probe internal ports (IW-AUD-022)', () => {
+  const env = { ...process.env };
+  afterEach(() => {
+    process.env = { ...env };
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const controller = new AuthController({} as any);
+  const body = (host: string, port: number) => ({ host, port, bindDn: 'cn=x', bindPassword: 'y' });
+
+  it('refuses loopback, the Docker network and metadata in production', async () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.OUTBOUND_ALLOW_PRIVATE;
+    await expect(controller.testLdap(body('127.0.0.1', 6379))).rejects.toThrow(/private or internal address/);
+    await expect(controller.testLdap(body('localhost', 5432))).rejects.toThrow(/private or internal address/);
+    await expect(controller.testLdap(body('169.254.169.254', 80))).rejects.toThrow(/private or internal address/);
+    await expect(controller.testLdap(body('203.0.113.9', 70000))).rejects.toThrow(/port must be/);
+  });
+
+  it('gives one answer for every network failure, not the socket error', async () => {
+    process.env.OUTBOUND_ALLOW_PRIVATE = 'true';
+    const res = await controller.testLdap(body('127.0.0.1', 1));
+    expect(res.success).toBe(false);
+    expect(res.message).toMatch(/^Could not connect to the LDAP server or sign in/);
+    expect(res.message).not.toMatch(/ECONNREFUSED|refused|timeout/i);
+  });
+});

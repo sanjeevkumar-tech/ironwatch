@@ -4,6 +4,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  BadRequestException,
+  Logger,
   Post,
   Req,
   Res,
@@ -24,6 +26,8 @@ import { OrgRole } from '@prisma/client';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 import type { TokenPair } from './token.service';
 import { assertCookieRequestFromApp, isWebClient } from '../../common/utils/web-client';
+import { resolveEgressHost } from '../../common/utils/egress';
+import { isIP } from 'net';
 
 /** Scope of the refresh-token cookie: the auth endpoints that need it (refresh, logout). */
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -54,6 +58,8 @@ function tokensFor(req: Request, tokens: TokenPair): Partial<TokenPair> {
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+
   constructor(private readonly authService: AuthService) {}
 
   @Public()
@@ -217,16 +223,31 @@ export class AuthController {
   async testLdap(
     @Body() body: { host: string; port: number; bindDn: string; bindPassword: string; useTls?: boolean },
   ) {
+    const port = Number(body.port || (body.useTls ? 636 : 389));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new BadRequestException('The LDAP port must be a number from 1 to 65535');
+    const host = String(body.host ?? '').trim();
+    // An LDAP server must be a public address in production: this test may not probe the database,
+    // Redis or other internal ports (IW-AUD-022). The checked address is the one connected to.
+    const address = await resolveEgressHost(host, 'The LDAP server');
+    const { Client, InvalidCredentialsError } = await import('ldapts');
+    const target = address.includes(':') ? `[${address}]` : address;
+    const client = new Client({
+      url: `${body.useTls ? 'ldaps' : 'ldap'}://${target}:${port}`,
+      timeout: 5000,
+      connectTimeout: 5000,
+      // The certificate is still checked against the name the admin typed
+      ...(body.useTls && { tlsOptions: { servername: isIP(host.replace(/^\[|\]$/g, '')) ? undefined : host } }),
+    });
     try {
-      const { Client } = await import('ldapts');
-      const url = `${body.useTls ? 'ldaps' : 'ldap'}://${body.host}:${body.port || 389}`;
-      const client = new Client({ url, timeout: 5000, connectTimeout: 5000 });
       await client.bind(body.bindDn, body.bindPassword);
-      await client.unbind();
       return { success: true, message: 'LDAP connection successful' };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Connection failed';
-      return { success: false, message: msg };
+      // One answer for every network failure, so the test cannot tell open, closed and filtered ports apart
+      if (err instanceof InvalidCredentialsError) return { success: false, message: 'The LDAP server rejected the bind DN or password.' };
+      this.logger.warn(`LDAP test to ${host}:${port} failed: ${err instanceof Error ? err.message : String(err)}`);
+      return { success: false, message: 'Could not connect to the LDAP server or sign in. Check the host, port, TLS setting and bind DN.' };
+    } finally {
+      await client.unbind().catch(() => undefined);
     }
   }
 }

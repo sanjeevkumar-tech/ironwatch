@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { NotificationsService, SECRET_CONFIG_KEYS, stripSpaces } from '../notifications/notifications.service';
+import { assertEgressUrl } from '../../common/utils/egress';
 
 /** Config fields that are tokens or ids and can never contain spaces. */
 const TOKEN_KEYS = ['botToken', 'accessToken', 'authToken', 'accountSid', 'phoneNumberId', 'chatId'];
@@ -343,6 +344,9 @@ export class AlertingService {
       for (const k of twilio ? ['accountSid', 'authToken', 'from'] : ['phoneNumberId', 'accessToken']) if (!config[k]) missing.push(k);
     }
     if (missing.length) throw new BadRequestException(`Missing for ${dto.type}: ${missing.join(', ')}`);
+    // Checked again on every send; refusing at save time tells the admin now (IW-AUD-022)
+    if (dto.type === 'SLACK') await assertEgressUrl(config.webhookUrl, 'The Slack webhook URL');
+    if (dto.type === 'WEBHOOK') await assertEgressUrl(config.url, 'The webhook URL');
 
     const channel = await this.prisma.alertChannel.create({
       data: {

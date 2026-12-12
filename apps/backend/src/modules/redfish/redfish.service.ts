@@ -8,7 +8,7 @@ import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { BmcBreaker, UNREACHABLE } from './bmc-breaker';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
-import { bmcLookup, pinToBmc } from '../../common/utils/bmc-http';
+import { bmcLookup, pinToBmc, verifyTls } from '../../common/utils/bmc-http';
 
 export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'ForceRestart' | 'GracefulRestart';
 
@@ -156,7 +156,7 @@ export class RedfishService {
         auth: { username: as ? as.username : cred.username ?? '', password },
         // Servers in a remote DC are reached through that DC's agent; TLS still ends at the BMC.
         // Direct sockets re-check the address policy when they resolve the name (DNS rebinding).
-        httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false, lookup: bmcLookup }),
+        httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: verifyTls('REDFISH_VERIFY_SSL'), lookup: bmcLookup }),
         httpAgent: asset.agentId ? this.tunnel.httpAgentFor(asset.agentId) : new http.Agent({ lookup: bmcLookup }),
         proxy: false,
         // iDRAC7/8 can take 20-40 s to build /Systems; shorter limits made power state and power actions fail
@@ -179,7 +179,10 @@ export class RedfishService {
       },
     );
 
-    if (protocol === 'https') {
+    // Falling back to plain HTTP sends the BMC login in clear text. Through a DC agent that last hop stays
+    // inside the data center; a direct BMC on the Internet never gets the fallback (IW-AUD-024): an admin who
+    // really wants plain HTTP saves the credential with port 80.
+    if (protocol === 'https' && asset.agentId) {
       client.interceptors.response.use(undefined, async (error: AxiosError) => {
         const cfg = error.config as (InternalAxiosRequestConfig & { _plainHttpRetry?: boolean }) | undefined;
         const code = (error as { code?: string }).code;

@@ -1,10 +1,14 @@
 import { Injectable, NotFoundException, InternalServerErrorException, Logger } from '@nestjs/common';
 import axios, { AxiosInstance } from 'axios';
 import * as https from 'https';
+import { isIP } from 'net';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { bmcLookup, verifyTls } from '../../common/utils/bmc-http';
 
 export type VmPowerAction = 'start' | 'stop' | 'suspend' | 'reset';
 
@@ -17,6 +21,7 @@ export class VmwareService {
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   private async buildVsphereClient(assetId: string, orgId: string): Promise<AxiosInstance> {
@@ -31,12 +36,21 @@ export class VmwareService {
     const cred = credentials.find((c) => c.type === 'VMWARE') || credentials[0];
     if (!cred) throw new NotFoundException('No VMware credentials found for asset');
 
+    const host = (asset.ipAddress ?? '').trim();
+    if (!host) throw new NotFoundException('This VMware host has no address');
+    // A vCenter in a private network only through its DC agent; a direct one under the same
+    // private-address policy as BMCs, re-checked when the name resolves (IW-AUD-022)
+    if (!asset.agentId) await assertDirectBmcAllowed(host);
     const password = await this.credentialsService.decryptPassword(cred.id);
-    const baseUrl = `https://${asset.ipAddress}/api`;
+    const baseUrl = `https://${isIP(host) === 6 ? `[${host}]` : host}/api`;
 
     const httpClient = axios.create({
       baseURL: baseUrl,
-      httpsAgent: new https.Agent({ rejectUnauthorized: false }),
+      httpsAgent: asset.agentId
+        ? this.tunnel.httpsAgentFor(asset.agentId)
+        : new https.Agent({ rejectUnauthorized: verifyTls('VMWARE_VERIFY_SSL'), lookup: bmcLookup }),
+      proxy: false,
+      maxRedirects: 0,
       timeout: 20000,
     });
 

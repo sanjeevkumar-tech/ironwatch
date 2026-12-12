@@ -7,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PushService } from './push.service';
+import { assertEgressUrl, egressRequestOptions } from '../../common/utils/egress';
 
 /** A file sent along with a notice (email attachment, Telegram document). */
 export interface Attachment {
@@ -160,19 +161,24 @@ export class NotificationsService {
 
   async sendSlack(webhookUrl: string, message: SlackMessage): Promise<boolean> {
     if (!webhookUrl) throw new BadRequestException('Slack channel has no webhook URL');
-    await firstValueFrom(this.httpService.post(webhookUrl, message, { headers: { 'Content-Type': 'application/json' } }));
+    // Admin-supplied URL: public hosts only, re-checked on connect, no redirects (IW-AUD-022)
+    const url = await assertEgressUrl(webhookUrl, 'The Slack webhook URL');
+    await firstValueFrom(this.httpService.post(url.toString(), message, { ...egressRequestOptions(), headers: { 'Content-Type': 'application/json' } }));
     this.logger.log('Slack notification sent');
     return true;
   }
 
   async sendWebhook(url: string, payload: Record<string, unknown>): Promise<boolean> {
     if (!url) throw new BadRequestException('Webhook channel has no URL');
+    const target = await assertEgressUrl(url, 'The webhook URL');
     await firstValueFrom(
-      this.httpService.post(url, payload, {
+      this.httpService.post(target.toString(), payload, {
+        ...egressRequestOptions(),
         headers: { 'Content-Type': 'application/json', 'User-Agent': 'Webyne-IronWatch/1.0' },
       }),
     );
-    this.logger.log(`Webhook notification sent to ${url}`);
+    // The host only: a webhook URL often carries its secret in the path or query
+    this.logger.log(`Webhook notification sent to ${target.host}`);
     return true;
   }
 

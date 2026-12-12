@@ -159,8 +159,7 @@ export class BmcConsoleProxy implements OnModuleInit, OnModuleDestroy {
         method: req.method,
         path: req.url,
         headers: bmcRequestHeaders(req.headers, s.host),
-        agent: s.agent,
-        rejectUnauthorized: false,
+        agent: s.agent, // the agent decides certificate checking (REDFISH_VERIFY_SSL for direct BMCs)
         servername: net.isIP(s.host) ? undefined : s.host,
         timeout: 120_000,
       },

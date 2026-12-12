@@ -13,7 +13,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { PrismaService } from '../../prisma/prisma.service';
 import { probePort } from '../../common/utils/network.util';
 import { normalizeIp } from '../../common/utils/ip.util';
-import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { resolveDirectBmc } from '../../common/utils/network-policy';
 import { AuditService } from '../audit/audit.service';
 import { AgentChannel, ControlMessage, parseDataFrame } from './agent-channel';
 
@@ -451,9 +451,10 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   /** A connected stream to host:port: through the agent when agentId is set, otherwise direct. */
   async connect(agentId: string | null | undefined, host: string, port: number): Promise<Duplex> {
     if (agentId) return this.openViaAgent(agentId, host, port);
-    await assertDirectBmcAllowed(host);
+    // Resolved once and checked; the socket goes to that address (no DNS rebinding, IW-AUD-021)
+    const address = await resolveDirectBmc(host);
     return new Promise((resolve, reject) => {
-      const sock = net.connect({ host, port });
+      const sock = net.connect({ host: address, port });
       sock.once('connect', () => {
         sock.removeListener('error', reject);
         resolve(sock);
@@ -465,8 +466,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   /** Is host:port reachable (TCP)? Asked from inside the DC when the server has an agent. */
   async probe(agentId: string | null | undefined, host: string, port: number, timeoutMs = 3000): Promise<boolean> {
     if (!agentId) {
-      await assertDirectBmcAllowed(host); // throws: private BMCs only through an agent
-      return probePort(host, port, timeoutMs);
+      return probePort(await resolveDirectBmc(host), port, timeoutMs); // throws: private BMCs only through an agent
     }
     const conn = this.agents.get(agentId);
     if (!conn) return false;

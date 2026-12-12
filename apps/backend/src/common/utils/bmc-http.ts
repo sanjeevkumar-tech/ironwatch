@@ -53,6 +53,13 @@ export function pinToBmc<T extends AxiosInstance>(client: T, baseUrl: string): T
   return client;
 }
 
+/**
+ * Certificate checking for direct connections to BMCs and vCenters (IW-AUD-024). BMCs almost always
+ * carry self-signed certificates, so it is off unless REDFISH_VERIFY_SSL / VMWARE_VERIFY_SSL is "true".
+ * Connections through a DC agent are unaffected (the agent relays bytes; TLS still ends at the BMC).
+ */
+export const verifyTls = (flag: 'REDFISH_VERIFY_SSL' | 'VMWARE_VERIFY_SSL'): boolean => process.env[flag] === 'true' || process.env[flag] === '1';
+
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
 /**

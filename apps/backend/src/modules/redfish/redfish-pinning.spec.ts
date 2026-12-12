@@ -1,4 +1,7 @@
 import axios from 'axios';
+import * as http from 'http';
+import * as https from 'https';
+import type { AddressInfo } from 'net';
 import { RedfishService } from './redfish.service';
 
 /** IW-AUD-005: every client RedfishService hands out stays on the BMC it was opened for. */
@@ -37,5 +40,39 @@ describe('RedfishService client pinning', () => {
   it('refuses a direct private BMC when private networks need a DC agent', async () => {
     process.env.PRIVATE_BMC_REQUIRES_AGENT = 'true';
     await expect(service({ ipmiAddress: '172.22.0.5' }).openClient('a1', 'org-1')).rejects.toThrow(/private address/);
+  });
+
+  describe('plain-HTTP fallback (IW-AUD-024)', () => {
+    let server: http.Server;
+    let port: number;
+    beforeAll(async () => {
+      server = http.createServer((_req, res) => res.end('{"Id":"RootService"}'));
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      port = (server.address() as AddressInfo).port;
+    });
+    afterAll(() => new Promise((r) => server.close(r)));
+
+    const onPort = (agentId: string | null) => {
+      const assets = { findOne: jest.fn().mockResolvedValue({ id: 'a1', hostname: 'srv1', ipAddress: null, ipmiAddress: '127.0.0.1', agentId }) };
+      const credentials = {
+        findByAsset: jest.fn().mockResolvedValue([{ id: 'c1', type: 'REDFISH', username: 'root', port }]),
+        decryptPassword: jest.fn().mockResolvedValue('pw'),
+      };
+      // The test agent stands in for a DC agent's tunnel: plain sockets to the same local server
+      const tunnel = { httpsAgentFor: () => new https.Agent({ rejectUnauthorized: false }), httpAgentFor: () => new http.Agent() };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return new RedfishService(assets as any, credentials as any, tunnel as any);
+    };
+
+    it('never sends the login over plain HTTP to a direct BMC that does not speak HTTPS', async () => {
+      process.env.PRIVATE_BMC_REQUIRES_AGENT = 'false';
+      const client = await onPort(null).openClient('a1', 'org-1');
+      await expect(client.get('/')).rejects.toThrow();
+    });
+
+    it('still falls back inside the data center, through a DC agent', async () => {
+      const client = await onPort('agent-1').openClient('a1', 'org-1');
+      await expect(client.get('/')).resolves.toMatchObject({ status: 200 });
+    });
   });
 });
