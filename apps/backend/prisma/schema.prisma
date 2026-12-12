@@ -88,7 +88,11 @@ model RefreshToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String   @unique
   family    String
+  // The sign-in this token belongs to: refreshed access tokens keep it, so logout ends them (IW-AUD-010)
+  sessionId String?
   isRevoked Boolean  @default(false)
+  // When it was used up; a second use after a short grace period is a stolen token (IW-AUD-011)
+  revokedAt DateTime?
   userAgent String?
   ipAddress String?
   expiresAt DateTime
@@ -97,6 +101,7 @@ model RefreshToken {
   @@index([userId])
   @@index([tokenHash])
   @@index([family])
+  @@index([sessionId])
   @@map("refresh_tokens")
 }
 

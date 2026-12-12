@@ -24,6 +24,7 @@ describe('Inviting people', () => {
         create: jest.fn(async ({ data }: any) => ({ id: 'm1', ...data, user: { id: data.userId } })),
       },
       refreshToken: { updateMany: jest.fn(async () => ({ count: 2 })) },
+      session: { updateMany: jest.fn(async () => ({ count: 1 })) },
       organization: { findUnique: jest.fn(async () => ({ name: 'Webyne' })) },
     };
     const config = { get: (k: string) => (k === 'app.url' ? 'https://iw.webyne.com' : '0'.repeat(64)) };
@@ -134,7 +135,9 @@ describe('Inviting people', () => {
     const out = await invites.accept('b'.repeat(43), { password: 'Rack42Server!' });
     expect(out).toEqual({ email: 'amrit@webyne.com', reset: true });
     expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ passwordHash: 'hashed:Rack42Server!', passwordResetToken: null, failedLoginAttempts: 0, lockedUntil: null }) }));
-    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({ where: { userId: 'owner-amrit', isRevoked: false }, data: { isRevoked: true } });
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({ where: { userId: 'owner-amrit', isRevoked: false }, data: { isRevoked: true, revokedAt: expect.any(Date) } });
+    // Access tokens of the old sessions end now too, not 15 minutes later (IW-AUD-010)
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({ where: { userId: 'owner-amrit', isActive: true }, data: { isActive: false } });
 
     // A first-time invitation does not touch sessions (there are none)
     prisma.refreshToken.updateMany.mockClear();

@@ -363,7 +363,8 @@ export class AuthService {
     if (!(await argon2.verify(user.passwordHash, currentPassword))) throw new BadRequestException('The current password is not correct');
     if (currentPassword === newPassword) throw new BadRequestException('Choose a password different from the current one');
     await this.prisma.user.update({ where: { id: userId }, data: { passwordHash: await argon2.hash(newPassword), failedLoginAttempts: 0, lockedUntil: null } });
-    await this.tokenService.revokeAllUserTokens(userId);
+    // This browser stays signed in; every other session and its tokens end
+    await this.tokenService.revokeAllUserTokens(userId, sessionId);
     await this.prisma.session.updateMany({ where: { userId, ...(sessionId && { id: { not: sessionId } }) }, data: { isActive: false } });
     await this.auditService.log({ userId, action: 'PASSWORD_CHANGE', resource: 'auth', resourceId: userId });
   }
@@ -373,7 +374,9 @@ export class AuthService {
     if (rawRefreshToken && !logoutAll) {
       const entry = await this.tokenService.findActive(rawRefreshToken);
       if (entry && entry.userId === userId) {
-        await this.prisma.refreshToken.update({ where: { id: entry.id }, data: { isRevoked: true } });
+        await this.prisma.refreshToken.update({ where: { id: entry.id }, data: { isRevoked: true, revokedAt: new Date() } });
+        // Access tokens refreshed before this change carry no session id: the refresh token knows it
+        sessionId ??= entry.sessionId ?? undefined;
       }
     }
 

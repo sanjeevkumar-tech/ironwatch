@@ -6,6 +6,7 @@ import * as tls from 'tls';
 import type { Duplex } from 'stream';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { BmcConsoleService, ConsoleSession } from './bmc-console.service';
+import { redactUrl } from '../../common/utils/redact-url';
 
 export const CONSOLE_COOKIE = '__iw_console';
 const START_PATH = '/__ironwatch/start';
@@ -170,7 +171,7 @@ export class BmcConsoleProxy implements OnModuleInit, OnModuleDestroy {
     );
     upstream.on('timeout', () => upstream.destroy(new Error('BMC did not answer in time')));
     upstream.on('error', (err) => {
-      this.logger.warn(`Console ${s.assetName}: ${req.method} ${req.url} failed: ${err.message}`);
+      this.logger.warn(`Console ${s.assetName}: ${req.method} ${redactUrl(req.url ?? '')} failed: ${err.message}`);
       if (!res.headersSent) {
         res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
         res.end(page('BMC not reachable', `IronWatch could not reach the BMC of ${s.assetName}: ${err.message}`));

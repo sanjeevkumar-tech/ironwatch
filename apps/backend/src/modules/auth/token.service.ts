@@ -20,6 +20,12 @@ export const refreshTokenHash = (raw: string) => crypto.createHash('sha256').upd
 /** Raw refresh tokens are 128 hex characters; anything else is refused without a database look-up. */
 const RAW_TOKEN = /^[0-9a-f]{128}$/;
 
+/**
+ * A used-up refresh token presented again this soon is two tabs refreshing at the same moment; later
+ * it is a copy someone kept (IW-AUD-011): the whole token family and its session are ended.
+ */
+const REUSE_GRACE_MS = 60_000;
+
 /** Tokens issued before the SHA-256 change were stored as argon2 hashes; at most this many are tried. */
 const LEGACY_LIMIT = 20;
 
@@ -50,6 +56,8 @@ export class TokenService {
     orgRole?: OrgRole,
     mfaVerified = false,
     sessionId?: string,
+    /** The family of the token this one replaces; a new sign-in starts a new family */
+    family?: string,
   ): Promise<TokenPair> {
     const payload: JwtPayload = {
       sub: userId,
@@ -68,7 +76,7 @@ export class TokenService {
     });
 
     const refreshTokenRaw = crypto.randomBytes(64).toString('hex');
-    const family = crypto.randomBytes(16).toString('hex');
+    family ??= crypto.randomBytes(16).toString('hex');
 
     const userAgent = String(requestContext.getStore()?.req.headers['user-agent'] ?? '');
     const refreshExpiresIn = /IronWatchAndroid\//.test(userAgent)
@@ -81,6 +89,7 @@ export class TokenService {
         userId,
         tokenHash: refreshTokenHash(refreshTokenRaw),
         family,
+        sessionId: sessionId ?? null,
         expiresAt,
       },
     });
@@ -103,7 +112,11 @@ export class TokenService {
   async findActive(rawToken: string) {
     if (typeof rawToken !== 'string' || !RAW_TOKEN.test(rawToken)) return null;
     const row = await this.prisma.refreshToken.findUnique({ where: { tokenHash: refreshTokenHash(rawToken) }, include: { user: true } });
-    if (row) return row.isRevoked ? null : row;
+    if (row) {
+      if (!row.isRevoked) return row;
+      await this.reused(row);
+      return null;
+    }
     const legacy = await this.prisma.refreshToken.findMany({
       where: { isRevoked: false, expiresAt: { gt: new Date() }, tokenHash: { startsWith: '$argon2' } },
       include: { user: true },
@@ -116,12 +129,20 @@ export class TokenService {
     return null;
   }
 
+  /** A used-up token came back: after the grace period, end its family and its session. */
+  private async reused(row: { id: string; userId: string; family: string; sessionId: string | null; revokedAt: Date | null }) {
+    if (row.revokedAt && Date.now() - row.revokedAt.getTime() < REUSE_GRACE_MS) return;
+    await this.prisma.refreshToken.updateMany({ where: { family: row.family, isRevoked: false }, data: { isRevoked: true, revokedAt: new Date() } });
+    if (row.sessionId) await this.prisma.session.updateMany({ where: { id: row.sessionId }, data: { isActive: false } });
+    this.logger.warn(`A used refresh token was presented again for user ${row.userId}; its sign-in session was ended`);
+  }
+
   /**
    * Uses up a refresh token found by findActive() and issues a new pair. A token can be used once:
    * when two requests race with the same token, only the first one gets new tokens.
    */
   async rotateRefreshToken(
-    entry: { id: string; expiresAt: Date },
+    entry: { id: string; expiresAt: Date; family?: string; sessionId?: string | null },
     userId: string,
     email: string,
     username: string,
@@ -129,10 +150,20 @@ export class TokenService {
     orgId?: string,
     orgRole?: OrgRole,
   ): Promise<TokenPair> {
-    const { count } = await this.prisma.refreshToken.updateMany({ where: { id: entry.id, isRevoked: false }, data: { isRevoked: true } });
+    const { count } = await this.prisma.refreshToken.updateMany({ where: { id: entry.id, isRevoked: false }, data: { isRevoked: true, revokedAt: new Date() } });
     if (!count) throw new UnauthorizedException('Refresh token has already been used');
     if (entry.expiresAt < new Date()) throw new UnauthorizedException('Refresh token has expired');
-    return this.generateTokenPair(userId, email, username, isSuperAdmin, orgId, orgRole);
+    // The new pair stays in the same sign-in session (IW-AUD-010): logging out, or a password reset,
+    // ends the access tokens it hands out too. An ended session cannot be refreshed back to life.
+    const sessionId = entry.sessionId ?? undefined;
+    if (sessionId) {
+      const session = await this.prisma.session.findUnique({ where: { id: sessionId }, select: { isActive: true } });
+      if (!session?.isActive) throw new UnauthorizedException('Your session has ended. Please sign in again.');
+    }
+    const pair = await this.generateTokenPair(userId, email, username, isSuperAdmin, orgId, orgRole, false, sessionId, entry.family);
+    // The session lives as long as its newest refresh token (30 days on the phone app)
+    if (sessionId) await this.prisma.session.update({ where: { id: sessionId }, data: { expiresAt: pair.refreshExpiresAt, lastSeenAt: new Date() } });
+    return pair;
   }
 
   /** Expired tokens, and revoked ones older than a day, are of no use to anybody: deleted nightly. */
@@ -147,10 +178,11 @@ export class TokenService {
     return count;
   }
 
-  async revokeAllUserTokens(userId: string): Promise<void> {
+  /** Every refresh token of the user stops working, except (when given) those of the session that asked. */
+  async revokeAllUserTokens(userId: string, keepSessionId?: string): Promise<void> {
     await this.prisma.refreshToken.updateMany({
-      where: { userId, isRevoked: false },
-      data: { isRevoked: true },
+      where: { userId, isRevoked: false, ...(keepSessionId && { OR: [{ sessionId: null }, { sessionId: { not: keepSessionId } }] }) },
+      data: { isRevoked: true, revokedAt: new Date() },
     });
   }
 

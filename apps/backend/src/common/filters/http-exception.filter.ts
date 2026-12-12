@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { redactUrl } from '../utils/redact-url';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -65,11 +66,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
-        `${request.method} ${request.url} - ${status}: ${message}`,
+        `${request.method} ${redactUrl(request.url)} - ${status}: ${message}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
     } else {
-      this.logger.warn(`${request.method} ${request.url} - ${status}: ${message}`);
+      this.logger.warn(`${request.method} ${redactUrl(request.url)} - ${status}: ${message}`);
     }
 
     response.status(status).json({

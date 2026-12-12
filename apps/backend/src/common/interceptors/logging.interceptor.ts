@@ -8,6 +8,7 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import type { Request } from 'express';
+import { redactUrl } from '../utils/redact-url';
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
@@ -15,7 +16,9 @@ export class LoggingInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const request = context.switchToHttp().getRequest<Request>();
-    const { method, url, ip } = request;
+    const { method, ip } = request;
+    // Invite / reset links, console shares and session tokens never reach the log (IW-AUD-026)
+    const url = redactUrl(request.originalUrl ?? request.url);
     const userAgent = request.get('user-agent') || '';
     const userId = (request as { user?: { id?: string } }).user?.id;
     const start = Date.now();

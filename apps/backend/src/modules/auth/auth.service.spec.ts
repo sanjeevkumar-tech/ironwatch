@@ -397,7 +397,14 @@ describe('AuthService', () => {
       expect(prismaMock.refreshToken.update).not.toHaveBeenCalled();
       tokenServiceMock.findActive.mockResolvedValue({ id: 'rt-1', userId: 'user-1' });
       await service.logout('user-1', 'session-1', false, 'raw');
-      expect(prismaMock.refreshToken.update).toHaveBeenCalledWith({ where: { id: 'rt-1' }, data: { isRevoked: true } });
+      expect(prismaMock.refreshToken.update).toHaveBeenCalledWith({ where: { id: 'rt-1' }, data: { isRevoked: true, revokedAt: expect.any(Date) } });
+    });
+
+    it('ends the session the refresh token belongs to when the access token carries none (IW-AUD-010)', async () => {
+      prismaMock.session.update.mockClear().mockResolvedValue({});
+      tokenServiceMock.findActive.mockResolvedValue({ id: 'rt-2', userId: 'user-1', sessionId: 'session-7' });
+      await service.logout('user-1', undefined, false, 'raw');
+      expect(prismaMock.session.update).toHaveBeenCalledWith({ where: { id: 'session-7' }, data: { isActive: false } });
     });
 
     it('writes an audit LOGOUT event', async () => {

@@ -22,6 +22,7 @@ type TokenServiceT = InstanceType<typeof TokenService>;
 // ---------------------------------------------------------------------------
 
 const prismaMock = {
+  session: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   refreshToken: {
     create: jest.fn(),
     findMany: jest.fn(),
@@ -138,9 +139,23 @@ describe('TokenService', () => {
     });
 
     it('a revoked token is not active and the legacy scan is not run for it', async () => {
-      prismaMock.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1', isRevoked: true });
+      prismaMock.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1', isRevoked: true, revokedAt: new Date(), family: 'f', sessionId: null, userId: 'u1' });
       expect(await service.findActive(raw)).toBeNull();
       expect(prismaMock.refreshToken.findMany).not.toHaveBeenCalled();
+    });
+
+    it('a used token presented again later ends its whole family and its session (IW-AUD-011)', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1', isRevoked: true, revokedAt: new Date(Date.now() - 5 * 60_000), family: 'fam-1', sessionId: 'sess-1', userId: 'u1' });
+      expect(await service.findActive(raw)).toBeNull();
+      expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({ where: { family: 'fam-1', isRevoked: false }, data: { isRevoked: true, revokedAt: expect.any(Date) } });
+      expect(prismaMock.session.updateMany).toHaveBeenCalledWith({ where: { id: 'sess-1' }, data: { isActive: false } });
+    });
+
+    it('two tabs refreshing at the same moment is not treated as theft', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1', isRevoked: true, revokedAt: new Date(Date.now() - 2000), family: 'fam-1', sessionId: 'sess-1', userId: 'u1' });
+      expect(await service.findActive(raw)).toBeNull();
+      expect(prismaMock.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.session.updateMany).not.toHaveBeenCalled();
     });
 
     it('still accepts a valid token from before the change, trying only a few unexpired argon2 rows', async () => {
@@ -166,7 +181,23 @@ describe('TokenService', () => {
       prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 1 });
       const result = await service.rotateRefreshToken(entry, 'u1', 'u@e.com', 'u', false);
       expect(result).toHaveProperty('refreshToken');
-      expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({ where: { id: 'rt-old', isRevoked: false }, data: { isRevoked: true } });
+      expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({ where: { id: 'rt-old', isRevoked: false }, data: { isRevoked: true, revokedAt: expect.any(Date) } });
+    });
+
+    it('keeps the sign-in session and the token family, and the session lives as long as the new token (IW-AUD-010)', async () => {
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+      prismaMock.session.findUnique.mockResolvedValue({ isActive: true });
+      const pair = await service.rotateRefreshToken({ ...entry, family: 'fam-1', sessionId: 'sess-1' }, 'u1', 'u@e.com', 'u', false);
+      expect(prismaMock.refreshToken.create.mock.calls[0][0].data).toMatchObject({ family: 'fam-1', sessionId: 'sess-1' });
+      expect(jwtMock.sign.mock.calls[0][0]).toMatchObject({ sessionId: 'sess-1' });
+      expect(prismaMock.session.update).toHaveBeenCalledWith({ where: { id: 'sess-1' }, data: { expiresAt: pair.refreshExpiresAt, lastSeenAt: expect.any(Date) } });
+    });
+
+    it('an ended session cannot be refreshed back to life', async () => {
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+      prismaMock.session.findUnique.mockResolvedValue({ isActive: false });
+      await expect(service.rotateRefreshToken({ ...entry, family: 'fam-1', sessionId: 'sess-1' }, 'u1', 'u@e.com', 'u', false)).rejects.toThrow(/session has ended/);
+      expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
     });
 
     it('a token used by a racing request at the same time gives no second pair', async () => {
@@ -203,8 +234,14 @@ describe('TokenService', () => {
 
       expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({
         where: { userId: 'user-1', isRevoked: false },
-        data: { isRevoked: true },
+        data: { isRevoked: true, revokedAt: expect.any(Date) },
       });
+    });
+
+    it('can keep the tokens of the session that changed the password', async () => {
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 2 });
+      await service.revokeAllUserTokens('user-1', 'sess-me');
+      expect(prismaMock.refreshToken.updateMany.mock.calls[0][0].where).toEqual({ userId: 'user-1', isRevoked: false, OR: [{ sessionId: null }, { sessionId: { not: 'sess-me' } }] });
     });
 
     it('does not throw when the user has no tokens', async () => {

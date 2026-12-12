@@ -95,7 +95,11 @@ export class InvitesService {
       },
     });
     // Whoever still holds the old password's sessions is signed out
-    if (reset) await this.prisma.refreshToken.updateMany({ where: { userId: user.id, isRevoked: false }, data: { isRevoked: true } });
+    if (reset) {
+      await this.prisma.refreshToken.updateMany({ where: { userId: user.id, isRevoked: false }, data: { isRevoked: true, revokedAt: new Date() } });
+      // ...and their access tokens end now, not when they expire (IW-AUD-010)
+      await this.prisma.session.updateMany({ where: { userId: user.id, isActive: true }, data: { isActive: false } });
+    }
     void this.audit?.log({ userId: user.id, orgId: user.memberships[0]?.organization.id, action: reset ? 'PASSWORD_RESET_BY_LINK' : 'INVITE_ACCEPTED', resource: 'user', resourceId: user.id });
     return { email: user.email, reset };
   }
