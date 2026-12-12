@@ -35,6 +35,7 @@ export class VmwareController {
     return this.vmwareService.syncHost(assetId, orgId);
   }
 
+  @RequireAssetAction('view', 'hostId')
   @Get('hosts/:hostId/vms')
   @ApiOperation({ summary: 'List VMs on a VMware host' })
   getVMs(
@@ -52,6 +53,7 @@ export class VmwareController {
     return this.vmwareService.getHostMetrics(assetId, orgId);
   }
 
+  @RequireAssetAction('power', 'hostId')
   @Post('hosts/:hostId/vms/:vmId/power-on')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power on a VM' })
@@ -63,6 +65,7 @@ export class VmwareController {
     return this.vmwareService.powerOnVM(vmId, hostId, orgId);
   }
 
+  @RequireAssetAction('power', 'hostId')
   @Post('hosts/:hostId/vms/:vmId/power-off')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power off a VM' })
@@ -74,6 +77,7 @@ export class VmwareController {
     return this.vmwareService.powerOffVM(vmId, hostId, orgId);
   }
 
+  @RequireAssetAction('power', 'hostId')
   @Post('hosts/:hostId/vms/:vmId/suspend')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Suspend a VM' })
@@ -85,6 +89,7 @@ export class VmwareController {
     return this.vmwareService.suspendVM(vmId, hostId, orgId);
   }
 
+  @RequireAssetAction('power', 'hostId')
   @Post('hosts/:hostId/vms/:vmId/reboot')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Reboot a VM' })
@@ -104,8 +109,8 @@ export class VmwareController {
     @OrganizationId() orgId: string,
     @Body() body: { action: string },
   ) {
-    const vm = await this.vmwareService['prisma'].vMwareVM.findUnique({ where: { id: vmId }, select: { hostId: true } });
-    const hostId = vm?.hostId ?? '';
+    // The VM must belong to a host of this organization; the service then checks power on that host
+    const hostId = await this.vmwareService.hostOfVm(vmId, orgId);
     switch (body.action) {
       case 'powerOff': return this.vmwareService.powerOffVM(vmId, hostId, orgId);
       case 'reset': return this.vmwareService.rebootVM(vmId, hostId, orgId);
@@ -114,6 +119,7 @@ export class VmwareController {
     }
   }
 
+  @RequireAssetAction('power', 'hostId')
   @Post('hosts/:hostId/power')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power action on a VMware host (unified endpoint)' })

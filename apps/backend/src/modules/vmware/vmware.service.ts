@@ -7,6 +7,7 @@ import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { AccessService } from '../../common/access/access.service';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
 import { bmcLookup, verifyTls } from '../../common/utils/bmc-http';
 
@@ -22,6 +23,7 @@ export class VmwareService {
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
     private readonly tunnel: AgentTunnelService,
+    private readonly access: AccessService,
   ) {}
 
   private async buildVsphereClient(assetId: string, orgId: string): Promise<AxiosInstance> {
@@ -128,8 +130,18 @@ export class VmwareService {
     }
   }
 
+  /** The host asset of a VM stored for this organization; 404 for anything else. */
+  async hostOfVm(vmId: string, orgId: string): Promise<string> {
+    const vm = await this.prisma.vMwareVM.findFirst({ where: { id: vmId, host: { asset: { organizationId: orgId } } }, select: { host: { select: { assetId: true } } } });
+    if (!vm?.host?.assetId) throw new NotFoundException('VM not found');
+    return vm.host.assetId;
+  }
+
   private async vmPowerAction(vmId: string, hostId: string, orgId: string, action: VmPowerAction) {
-    await this.assetsService.findOne(hostId, orgId);
+    const host = await this.assetsService.findOne(hostId, orgId);
+    // Every route lands here: power permission and scope on the host server (IW-AUD-038). The VM id is
+    // only ever sent to this host's own vCenter/ESXi session, so it cannot reach another host's VMs.
+    await this.access.assertCan(host, 'power');
     const client = await this.buildVsphereClient(hostId, orgId);
 
     try {

@@ -84,7 +84,8 @@ export class AssetImportController {
   }
 
   @Post('bulk-update')
-  @Roles(OrgRole.MEMBER)
+  // Same bar as editing one server: Members may not manage servers, so they may not change many at once (IW-AUD-037)
+  @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Apply the same change to many servers' })
   bulkUpdate(@OrganizationId() orgId: string, @CurrentUser() user: JwtPayload, @Body() dto: BulkUpdateDto) {
     return this.imports.bulkUpdate(orgId, user.sub, dto);

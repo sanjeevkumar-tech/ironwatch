@@ -47,6 +47,7 @@ export class UsersService {
           authProvider: true,
           createdAt: true,
           updatedAt: true,
+          ...(actor && !actor.isSuperAdmin && { memberships: { where: { organizationId: actor.orgId ?? '-' }, select: { isActive: true } } }),
         },
         orderBy: { [pagination.sortBy || 'createdAt']: pagination.sortOrder || 'desc' },
         skip: pagination.skip,
@@ -55,7 +56,12 @@ export class UsersService {
       this.prisma.user.count({ where }),
     ]);
 
-    return paginate(items, total, pagination);
+    // Inside an organization, a suspended membership shows as inactive
+    const rows = items.map(({ memberships, ...u }: (typeof items)[number] & { memberships?: { isActive: boolean }[] }) => ({
+      ...u,
+      isActive: u.isActive && (memberships?.[0]?.isActive ?? true),
+    }));
+    return paginate(rows, total, pagination);
   }
 
   async findOne(id: string) {
@@ -168,10 +174,22 @@ export class UsersService {
       }
     }
 
+    // Someone who also belongs to another organization: the account is not this organization's to switch
+    // off or rename (IW-AUD-036). "Inactive" then means inactive here: their membership is suspended.
+    const sharedAccount = !!actor && !actor.isSuperAdmin && id !== actor.sub && target.memberships.some((m) => m.organizationId !== actor.orgId);
+    if (sharedAccount && (dto.firstName !== undefined || dto.lastName !== undefined || dto.avatarUrl !== undefined)) {
+      throw new ForbiddenException('This person also belongs to another organization; only they or a super administrator can change their name or picture');
+    }
+    let memberActive: boolean | undefined;
+    if (sharedAccount && dto.isActive !== undefined) {
+      await this.prisma.organizationMember.updateMany({ where: { userId: id, organizationId: actor!.orgId }, data: { isActive: dto.isActive } });
+      memberActive = dto.isActive;
+    }
+
     const data: Record<string, unknown> = {};
     if (dto.firstName !== undefined) data.firstName = dto.firstName;
     if (dto.lastName !== undefined) data.lastName = dto.lastName;
-    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+    if (dto.isActive !== undefined && !sharedAccount) data.isActive = dto.isActive;
     if (dto.isSuperAdmin !== undefined) data.isSuperAdmin = dto.isSuperAdmin;
     if (dto.avatarUrl !== undefined) data.avatarUrl = dto.avatarUrl;
 
@@ -182,7 +200,7 @@ export class UsersService {
       data.passwordHash = await argon2.hash(dto.password);
     }
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data,
       select: {
@@ -196,6 +214,7 @@ export class UsersService {
         updatedAt: true,
       },
     });
+    return memberActive === undefined ? updated : { ...updated, isActive: updated.isActive && memberActive };
   }
 
   async remove(id: string, actor: Actor) {

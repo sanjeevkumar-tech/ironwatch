@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { AccessService } from '../../common/access/access.service';
 import { agentForAddress, assertDirectBmcAllowed, isPrivateAddress } from '../../common/utils/network-policy';
 import { bmcLookup } from '../../common/utils/bmc-http';
 
@@ -77,6 +78,7 @@ export class ProxmoxService {
     private readonly prisma: PrismaService,
     private readonly credentialsService: CredentialsService,
     private readonly tunnel: AgentTunnelService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -445,9 +447,14 @@ export class ProxmoxService {
 
     const vm = await this.prisma.proxmoxVM.findFirst({
       where: { id: dbVmId, node: { cluster: { organizationId: orgId } } },
-      include: { node: { select: { nodeName: true, clusterId: true } } },
+      include: {
+        node: { select: { nodeName: true, clusterId: true, asset: { select: { id: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true } } } },
+      },
     });
     if (!vm || !vm.node.clusterId) throw new NotFoundException('Proxmox VM not found');
+    // Power permission and scope on the node's server, as for a physical server (IW-AUD-038)
+    if (vm.node.asset) await this.access.assertCan(vm.node.asset, 'power');
+    else await this.access.assertUnrestricted();
 
     const client = await this.buildClient(vm.node.clusterId);
     const kind = vm.vmType === 'LXC' ? 'lxc' : 'qemu';

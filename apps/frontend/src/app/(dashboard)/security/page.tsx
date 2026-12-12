@@ -36,6 +36,7 @@ import { TrustedIpsSection } from '@/components/security/trusted-ips';
 import { PasswordVault } from '@/components/security/password-vault';
 import { SecurityChecklist } from '@/components/security/security-checklist';
 import { AdminMfaPolicy } from '@/components/security/admin-mfa-policy';
+import { useAuthStore } from '@/stores/auth.store';
 
 const TYPE_LABEL: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'Failed login',
@@ -94,6 +95,8 @@ export default function SecurityPage() {
   const { data, isLoading, refetch, isFetching } = useSecuritySummary(hours);
   const { data: events } = useSecurityEvents({ ...(sourceFilter && { source: sourceFilter }) });
   const { data: blocked } = useBlockedIps();
+  // The block and trust lists cover every organization: only super administrators manage them
+  const canBlock = useAuthStore((st) => !!st.user?.isSuperAdmin);
   const blockIp = useBlockIp();
   const unblockIp = useUnblockIp();
 
@@ -204,7 +207,7 @@ export default function SecurityPage() {
                 </thead>
                 <tbody>
                   {data.topSources.map((s) => (
-                    <SourceTableRow key={s.ip} row={s} onOpen={() => setDetailIp(s.ip)} onBlock={doBlock} onUnblock={doUnblock} busy={blockIp.isPending || unblockIp.isPending} />
+                    <SourceTableRow key={s.ip} row={s} onOpen={() => setDetailIp(s.ip)} onBlock={canBlock ? doBlock : undefined} onUnblock={canBlock ? doUnblock : undefined} busy={blockIp.isPending || unblockIp.isPending} />
                   ))}
                 </tbody>
               </table>
@@ -264,8 +267,12 @@ export default function SecurityPage() {
       </div>
 
       {/* Blocked */}
-      <BlockedSection blocked={blocked ?? []} onBlock={doBlock} onUnblock={doUnblock} pending={blockIp.isPending} onOpen={setDetailIp} />
-      <TrustedIpsSection />
+      {canBlock && (
+        <>
+          <BlockedSection blocked={blocked ?? []} onBlock={doBlock} onUnblock={doUnblock} pending={blockIp.isPending} onOpen={setDetailIp} />
+          <TrustedIpsSection />
+        </>
+      )}
       <PasswordVault />
 
       {/* Events */}
@@ -287,7 +294,7 @@ export default function SecurityPage() {
         <EventsTable events={events?.items ?? []} onOpen={setDetailIp} />
       </section>
 
-      <IpDetailDialog ip={detailIp} onClose={() => setDetailIp(null)} onBlock={doBlock} onUnblock={doUnblock} />
+      <IpDetailDialog ip={detailIp} onClose={() => setDetailIp(null)} onBlock={canBlock ? doBlock : undefined} onUnblock={canBlock ? doUnblock : undefined} />
     </div>
   );
 }
@@ -316,8 +323,9 @@ function SourceTableRow({
 }: {
   row: SourceRow;
   onOpen: () => void;
-  onBlock: (ip: string, reason: string, minutes?: number) => void;
-  onUnblock: (ip: string) => void;
+  /** Not given to organization admins: blocking applies to the whole platform */
+  onBlock?: (ip: string, reason: string, minutes?: number) => void;
+  onUnblock?: (ip: string) => void;
   busy: boolean;
 }) {
   const owner =
@@ -345,7 +353,9 @@ function SourceTableRow({
       <td className="px-3 py-3 text-right font-semibold tabular-nums text-foreground">{row.attempts}</td>
       <td className="whitespace-nowrap px-3 py-3 text-xs text-muted-foreground">{formatDistanceToNow(new Date(row.lastSeen), { addSuffix: true })}</td>
       <td className="px-5 py-3 text-right">
-        {row.blocked ? (
+        {!onBlock || !onUnblock ? (
+          row.blocked ? <span className="text-[11px] text-muted-foreground">blocked</span> : null
+        ) : row.blocked ? (
           <button
             onClick={() => onUnblock(row.ip)}
             disabled={busy}
@@ -514,8 +524,8 @@ function IpDetailDialog({
 }: {
   ip: string | null;
   onClose: () => void;
-  onBlock: (ip: string, reason: string, minutes?: number) => void;
-  onUnblock: (ip: string) => void;
+  onBlock?: (ip: string, reason: string, minutes?: number) => void;
+  onUnblock?: (ip: string) => void;
 }) {
   const [refresh, setRefresh] = useState(false);
   const { data, isLoading, isFetching } = useIpDetail(ip, refresh);
@@ -556,7 +566,7 @@ function IpDetailDialog({
               </div>
 
               <div className="flex flex-wrap gap-2">
-                {data.blocked ? (
+                {!onBlock || !onUnblock ? null : data.blocked ? (
                   <button onClick={() => onUnblock(data.ip)} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent">
                     <Unlock className="h-3.5 w-3.5" /> Unblock
                   </button>

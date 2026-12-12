@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { OrgRole, SecurityEventType, SecuritySource } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import { IsEnum, IsInt, IsIP, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { SecurityService } from './security.service';
+import { AuditService } from '../audit/audit.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -89,12 +90,21 @@ class TrustIpDto {
   note?: string;
 }
 
+function platformOnly(user: JwtPayload | undefined) {
+  if (!user?.isSuperAdmin) {
+    throw new ForbiddenException('Blocking and trusting addresses applies to the whole platform; only a super administrator can change it');
+  }
+}
+
 @ApiTags('Security')
 @ApiBearerAuth('JWT-auth')
 @Controller('security')
 @Roles(OrgRole.ADMIN)
 export class SecurityController {
-  constructor(private readonly security: SecurityService) {}
+  constructor(
+    private readonly security: SecurityService,
+    private readonly audit: AuditService,
+  ) {}
 
   private scope(orgId: string, user: JwtPayload) {
     return { orgId, isSuperAdmin: !!user?.isSuperAdmin };
@@ -118,22 +128,32 @@ export class SecurityController {
     return this.security.ipDetail(this.scope(orgId, user), ip, !!q.refresh);
   }
 
+  // The block and trust lists act on the whole platform (every organization's users reach IronWatch
+  // through them), so only a super administrator reads or changes them (IW-AUD-035). An organization
+  // admin gets empty lists, so the Security page and the phone app keep working.
+
   @Get('blocked')
-  @ApiOperation({ summary: 'Currently blocked IP addresses' })
-  blocked() {
-    return this.security.listBlocked();
+  @ApiOperation({ summary: 'Currently blocked IP addresses (super administrators)' })
+  blocked(@CurrentUser() user: JwtPayload) {
+    return user?.isSuperAdmin ? this.security.listBlocked() : [];
   }
 
   @Post('blocked')
-  @ApiOperation({ summary: 'Block an IP address from reaching IronWatch' })
-  block(@CurrentUser() user: JwtPayload, @Body() dto: BlockIpDto) {
-    return this.security.blockIp(dto.ip, dto.reason, dto.minutes ?? null, 'manual', user?.sub);
+  @ApiOperation({ summary: 'Block an IP address from reaching IronWatch (super administrators)' })
+  async block(@CurrentUser() user: JwtPayload, @OrganizationId() orgId: string, @Body() dto: BlockIpDto) {
+    platformOnly(user);
+    const row = await this.security.blockIp(dto.ip, dto.reason, dto.minutes ?? null, 'manual', user?.sub);
+    await this.audit.log({ orgId, userId: user.sub, action: 'IP_BLOCK', resource: 'blocked-ip', resourceId: dto.ip, newValue: { reason: dto.reason, minutes: dto.minutes ?? null } });
+    return row;
   }
 
   @Delete('blocked/:ip')
-  @ApiOperation({ summary: 'Unblock an IP address' })
-  unblock(@Param('ip') ip: string) {
-    return this.security.unblockIp(ip);
+  @ApiOperation({ summary: 'Unblock an IP address (super administrators)' })
+  async unblock(@CurrentUser() user: JwtPayload, @OrganizationId() orgId: string, @Param('ip') ip: string) {
+    platformOnly(user);
+    const res = await this.security.unblockIp(ip);
+    await this.audit.log({ orgId, userId: user.sub, action: 'IP_UNBLOCK', resource: 'blocked-ip', resourceId: ip });
+    return res;
   }
 
   @Get('my-ip')
@@ -143,20 +163,26 @@ export class SecurityController {
   }
 
   @Get('trusted')
-  @ApiOperation({ summary: 'Addresses IronWatch never blocks automatically' })
-  trusted() {
-    return this.security.listTrusted();
+  @ApiOperation({ summary: 'Addresses IronWatch never blocks automatically (super administrators)' })
+  trusted(@CurrentUser() user: JwtPayload) {
+    return user?.isSuperAdmin ? this.security.listTrusted() : [];
   }
 
   @Post('trusted')
-  @ApiOperation({ summary: 'Trust an IP or IPv4 range (office, VPN); lifts any block on it' })
-  trust(@CurrentUser() user: JwtPayload, @Body() dto: TrustIpDto) {
-    return this.security.addTrusted(dto.cidr, dto.note, user?.sub);
+  @ApiOperation({ summary: 'Trust an IP or IPv4 range (office, VPN); lifts any block on it (super administrators)' })
+  async trust(@CurrentUser() user: JwtPayload, @OrganizationId() orgId: string, @Body() dto: TrustIpDto) {
+    platformOnly(user);
+    const row = await this.security.addTrusted(dto.cidr, dto.note, user?.sub);
+    await this.audit.log({ orgId, userId: user.sub, action: 'IP_TRUST', resource: 'trusted-ip', resourceId: dto.cidr, newValue: { note: dto.note ?? null } });
+    return row;
   }
 
   @Delete('trusted/:id')
-  @ApiOperation({ summary: 'Stop trusting an address' })
-  untrust(@Param('id') id: string) {
-    return this.security.removeTrusted(id);
+  @ApiOperation({ summary: 'Stop trusting an address (super administrators)' })
+  async untrust(@CurrentUser() user: JwtPayload, @OrganizationId() orgId: string, @Param('id') id: string) {
+    platformOnly(user);
+    const res = await this.security.removeTrusted(id);
+    await this.audit.log({ orgId, userId: user.sub, action: 'IP_UNTRUST', resource: 'trusted-ip', resourceId: id });
+    return res;
   }
 }

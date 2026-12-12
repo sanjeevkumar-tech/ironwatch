@@ -10,6 +10,13 @@ import { ASSET_ACTIONS } from '../../common/access/access-rules';
 export const CUSTOMER_ACTIONS = ['view', 'hardware', 'power', 'kvm'] as const;
 export const SCOPE_TYPES = ['all', 'customer', 'datacenter', 'rack', 'tag', 'assets'] as const;
 
+/**
+ * Scope of the rule IronWatch adds when a restricted person loses their last access rule: it matches no
+ * server, so taking rules away never turns limited access into full access (IW-AUD-040). An admin who
+ * really wants to give full access deletes this rule on purpose.
+ */
+export const NO_SERVERS_SCOPE = 'none';
+
 type Actor = { sub: string; orgId?: string; isSuperAdmin?: boolean };
 
 /** 16 characters from letters and digits, at least one of each kind. */
@@ -189,7 +196,10 @@ export class CustomersService {
 
   async removeGroup(id: string, orgId: string, actor: Actor) {
     const g = await this.ownGroup(id, orgId);
+    const members = (await this.prisma.staffGroupMember.findMany({ where: { groupId: id }, select: { userId: true } })).map((m) => m.userId);
+    const limited = await this.withRules(orgId, members);
     await this.prisma.staffGroup.delete({ where: { id } });
+    await this.keepLimited(orgId, limited, actor);
     await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_DELETE', resource: 'staff-group', resourceId: id, oldValue: { name: g.name } });
     return { deleted: true };
   }
@@ -207,7 +217,9 @@ export class CustomersService {
 
   async removeGroupMember(id: string, orgId: string, userId: string, actor: Actor) {
     await this.ownGroup(id, orgId);
+    const limited = await this.withRules(orgId, [userId]);
     await this.prisma.staffGroupMember.deleteMany({ where: { groupId: id, userId } });
+    await this.keepLimited(orgId, limited, actor);
     await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_REMOVE', resource: 'staff-group', resourceId: id, oldValue: { userId } });
     return { removed: true };
   }
@@ -219,6 +231,41 @@ export class CustomersService {
   }
 
   // ── Staff access policies ───────────────────────────────────────────────────
+
+  /** How many access rules apply to a person here: their own plus those of their groups. */
+  private rulesOf(orgId: string, userId: string) {
+    return this.prisma.accessPolicy.count({
+      where: { organizationId: orgId, OR: [{ userId }, { group: { organizationId: orgId, members: { some: { userId } } } }] },
+    });
+  }
+
+  /** The people among userIds whose access is limited by at least one rule right now. */
+  private async withRules(orgId: string, userIds: string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const u of [...new Set(userIds)]) if ((await this.rulesOf(orgId, u)) > 0) out.push(u);
+    return out;
+  }
+
+  /** After a removal: a Member or Viewer who was limited and now has no rule gets a "no servers" rule. */
+  private async keepLimited(orgId: string, wereLimited: string[], actor: Actor) {
+    for (const userId of wereLimited) {
+      if ((await this.rulesOf(orgId, userId)) > 0) continue;
+      const m = await this.prisma.organizationMember.findFirst({ where: { organizationId: orgId, userId }, select: { role: true } });
+      if (m?.role !== OrgRole.MEMBER && m?.role !== OrgRole.VIEWER) continue;
+      const p = await this.prisma.accessPolicy.create({
+        data: {
+          organizationId: orgId,
+          userId,
+          scopeType: NO_SERVERS_SCOPE,
+          scopeValues: [],
+          actions: ['view'],
+          note: 'No servers: their last access rule was removed. Delete this rule to give them access to every server.',
+          createdById: actor.sub,
+        },
+      });
+      await this.audit.log({ orgId, userId: actor.sub, action: 'ACCESS_POLICY_CREATE', resource: 'access-policy', resourceId: p.id, newValue: { userId, scopeType: NO_SERVERS_SCOPE, reason: 'last rule removed' } });
+    }
+  }
 
   policies(orgId: string, userId?: string, groupId?: string) {
     return this.prisma.accessPolicy.findMany({ where: { organizationId: orgId, ...(userId && { userId }), ...(groupId && { groupId }) }, orderBy: { createdAt: 'asc' } });
@@ -255,7 +302,11 @@ export class CustomersService {
   async removePolicy(orgId: string, id: string, actor: Actor) {
     const p = await this.prisma.accessPolicy.findFirst({ where: { id, organizationId: orgId } });
     if (!p) throw new NotFoundException('Access rule not found');
+    // Deleting the "no servers" rule itself is the deliberate way to give full access
+    const affected = p.scopeType === NO_SERVERS_SCOPE ? [] : p.userId ? [p.userId] : (await this.prisma.staffGroupMember.findMany({ where: { groupId: p.groupId ?? '-' }, select: { userId: true } })).map((m) => m.userId);
+    const limited = await this.withRules(orgId, affected);
     await this.prisma.accessPolicy.delete({ where: { id } });
+    await this.keepLimited(orgId, limited, actor);
     await this.audit.log({ orgId, userId: actor.sub, action: 'ACCESS_POLICY_DELETE', resource: 'access-policy', resourceId: id, oldValue: { userId: p.userId, scopeType: p.scopeType, scopeValues: p.scopeValues } });
     return { removed: true };
   }

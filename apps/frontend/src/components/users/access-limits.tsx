@@ -76,6 +76,8 @@ export function AccessLimitsDialog({ user, onClose }: { user: { userId?: string;
   });
 
   const describe = (p: Policy) => {
+    // Added by IronWatch when the last rule was removed, so limited access does not turn into full access
+    if (p.scopeType === 'none') return 'No servers (the last rule was removed; delete this to give access to every server)';
     const where =
       p.scopeType === 'all'
         ? 'all servers'
