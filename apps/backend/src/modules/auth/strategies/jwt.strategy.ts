@@ -87,12 +87,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       orgRole = membership.role;
     }
 
-    // Organizations can require 2-step sign-in for owners and admins (and super admins working in them)
-    let mfaSetupRequired = false;
-    if (orgId && !user.mfaEnabled && (user.isSuperAdmin || orgRole === 'OWNER' || orgRole === 'ADMIN')) {
-      const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
-      mfaSetupRequired = (org?.settings as { security?: { requireAdminMfa?: boolean } } | null)?.security?.requireAdminMfa === true;
-    }
+    const mfaSetupRequired = user.mfaEnabled ? false : await this.mustSetUpMfa(user.id, user.isSuperAdmin, orgId, orgRole);
 
     return {
       sub: user.id,
@@ -106,4 +101,32 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       mfaSetupRequired,
     };
   }
+
+  /**
+   * Whether this account (without 2-step sign-in) may only reach the setup page (IW-AUD-012):
+   * - a super admin in production (SUPER_ADMIN_REQUIRE_MFA, on by default there): the most powerful account
+   *   needs a second factor, whatever organization header it sends;
+   * - an owner or admin of ANY organization that requires it, not only the one named in X-Organization-Id
+   *   (a header naming another or a made-up organization no longer slips past the rule);
+   * - a super admin working in an organization that requires it.
+   */
+  private async mustSetUpMfa(userId: string, isSuperAdmin: boolean, orgId: string | undefined, orgRole: string | undefined): Promise<boolean> {
+    if (isSuperAdmin && superAdminMfaRequired()) return true;
+    const requires = { settings: { path: ['security', 'requireAdminMfa'], equals: true } };
+    const asAdmin = await this.prisma.organizationMember.count({
+      where: { userId, isActive: true, role: { in: ['OWNER', 'ADMIN'] }, organization: requires },
+    });
+    if (asAdmin > 0) return true;
+    if (isSuperAdmin && orgId && orgRole !== 'OWNER' && orgRole !== 'ADMIN') {
+      return (await this.prisma.organization.count({ where: { id: orgId, ...requires } })) > 0;
+    }
+    return false;
+  }
+}
+
+/** Super admins must use 2-step sign-in: on in production unless SUPER_ADMIN_REQUIRE_MFA=false. */
+export function superAdminMfaRequired(): boolean {
+  const v = process.env.SUPER_ADMIN_REQUIRE_MFA;
+  if (v === undefined || v === '') return process.env.NODE_ENV === 'production';
+  return v === 'true' || v === '1';
 }

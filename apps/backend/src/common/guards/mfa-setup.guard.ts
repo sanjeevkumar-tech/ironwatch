@@ -15,6 +15,6 @@ export class MfaSetupGuard implements CanActivate {
     if (!req.user?.mfaSetupRequired) return true;
     const path = (req.originalUrl ?? req.url).split('?')[0];
     if (OPEN.test(path)) return true;
-    throw new ForbiddenException({ statusCode: 403, code: 'MFA_SETUP_REQUIRED', message: 'Your organization requires 2-step sign-in for owners and admins. Set it up to continue.' });
+    throw new ForbiddenException({ statusCode: 403, code: 'MFA_SETUP_REQUIRED', message: '2-step sign-in is required for your account (organization owners and admins, and super administrators). Set it up to continue.' });
   }
 }

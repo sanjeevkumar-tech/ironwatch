@@ -7,11 +7,11 @@ import { apiGet } from '@/lib/api';
 import { TwoStepLogin } from '@/components/settings/two-step-login';
 
 /**
- * Shown when the organization requires 2-step sign-in for owners and admins and this account has not set it up.
- * Nothing else in IronWatch opens until it is on.
+ * Shown when this account must use 2-step sign-in and has not set it up: an owner or admin of an organization
+ * that requires it, or a super administrator (always, in production). Nothing else in IronWatch opens until it is on.
  */
 export default function SetupTwoStepPage() {
-  const { data: me } = useQuery({ queryKey: ['auth-me'], queryFn: () => apiGet<{ email: string; mfaEnabled: boolean }>('/auth/me') });
+  const { data: me } = useQuery({ queryKey: ['auth-me'], queryFn: () => apiGet<{ email: string; mfaEnabled: boolean; isSuperAdmin?: boolean }>('/auth/me') });
   return (
     <div className="dark flex min-h-screen items-center justify-center bg-background px-4 py-10 text-foreground">
       <div className="w-full max-w-xl space-y-5">
@@ -19,7 +19,10 @@ export default function SetupTwoStepPage() {
           <ShieldCheck className="mx-auto h-10 w-10 text-primary" />
           <h1 className="mt-3 text-2xl font-bold tracking-tight">Set up 2-step sign-in</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Your organization requires owners and admins to sign in with a code from an authenticator app as well as their password. It takes about a minute.
+            {me?.isSuperAdmin
+              ? 'A super administrator can open every organization, so IronWatch requires a code from an authenticator app as well as the password for this account.'
+              : 'Your organization requires owners and admins to sign in with a code from an authenticator app as well as their password.'}{' '}
+            It takes about a minute.
           </p>
         </div>
         <div className="rounded-2xl border border-border bg-card p-5">

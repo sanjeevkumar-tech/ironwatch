@@ -6,31 +6,59 @@ const req = (org?: string) => ({ method: 'GET', headers: org ? { 'x-organization
 
 describe('JwtStrategy.validate', () => {
   const user = { findUnique: jest.fn() };
-  const organizationMember = { findFirst: jest.fn() };
-  const organization = { findUnique: jest.fn().mockResolvedValue({ settings: {} }) };
+  // count(): organizations requiring 2-step sign-in where this person is OWNER/ADMIN
+  const organizationMember = { findFirst: jest.fn(), count: jest.fn().mockResolvedValue(0) };
+  const organization = { findUnique: jest.fn().mockResolvedValue({ settings: {} }), count: jest.fn().mockResolvedValue(0) };
   const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, organizationMember, organization } as never);
+  const env = { ...process.env };
 
   beforeEach(() => {
     user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false });
     organizationMember.findFirst.mockReset();
+    organizationMember.count.mockResolvedValue(0);
+    organization.count.mockResolvedValue(0);
+    process.env = { ...env, SUPER_ADMIN_REQUIRE_MFA: 'false' };
+  });
+  afterAll(() => {
+    process.env = env;
   });
 
-it('makes an owner without 2-step sign-in set it up when the organization requires it', async () => {
+  it('makes an owner without 2-step sign-in set it up when the organization requires it', async () => {
     organizationMember.findFirst.mockResolvedValue({ role: 'OWNER' });
-    organization.findUnique.mockResolvedValueOnce({ settings: { security: { requireAdminMfa: true } } });
+    organizationMember.count.mockResolvedValueOnce(1);
     expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(true);
-    organization.findUnique.mockResolvedValueOnce({ settings: {} });
     expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(false);
   });
 
   it('does not ask members, or owners who already use 2-step sign-in', async () => {
-    organization.findUnique.mockResolvedValue({ settings: { security: { requireAdminMfa: true } } });
     organizationMember.findFirst.mockResolvedValue({ role: 'MEMBER' });
     expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(false);
     user.findUnique.mockResolvedValueOnce({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false, mfaEnabled: true });
     organizationMember.findFirst.mockResolvedValue({ role: 'OWNER' });
+    organizationMember.count.mockResolvedValue(1);
     expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(false);
-    organization.findUnique.mockResolvedValue({ settings: {} });
+  });
+
+  it('checks every organization the person administers, not only the one in the header (IW-AUD-012)', async () => {
+    // Admin of orgA (which requires it) sends the header of orgB, where they are a member
+    organizationMember.findFirst.mockResolvedValue({ role: 'MEMBER' });
+    organizationMember.count.mockResolvedValue(1);
+    expect((await strategy.validate(req('orgB'), payload)).mfaSetupRequired).toBe(true);
+    expect(organizationMember.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ userId: 'u1', role: { in: ['OWNER', 'ADMIN'] }, organization: { settings: { path: ['security', 'requireAdminMfa'], equals: true } } }),
+    });
+  });
+
+  it('requires 2-step sign-in of super admins in production, whatever organization they name (IW-AUD-012)', async () => {
+    user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: true, mfaEnabled: false });
+    process.env.SUPER_ADMIN_REQUIRE_MFA = '';
+    process.env.NODE_ENV = 'production';
+    expect((await strategy.validate(req('made-up-org'), payload)).mfaSetupRequired).toBe(true);
+    process.env.SUPER_ADMIN_REQUIRE_MFA = 'false';
+    expect((await strategy.validate(req('made-up-org'), payload)).mfaSetupRequired).toBe(false);
+    user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: true, mfaEnabled: true });
+    process.env.SUPER_ADMIN_REQUIRE_MFA = 'true';
+    expect((await strategy.validate(req('made-up-org'), payload)).mfaSetupRequired).toBe(false);
   });
 
   it('uses the organization from the token and the role from the current membership', async () => {
@@ -97,7 +125,7 @@ it('makes an owner without 2-step sign-in set it up when the organization requir
 describe('JwtStrategy session check', () => {
   const user = { findUnique: jest.fn().mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false }) };
   const session = { findUnique: jest.fn() };
-  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, session, organizationMember: { findFirst: jest.fn().mockResolvedValue({ role: 'MEMBER' }) } } as never);
+  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, session, organizationMember: { findFirst: jest.fn().mockResolvedValue({ role: 'MEMBER' }), count: jest.fn().mockResolvedValue(0) } } as never);
   const withSession = { ...payload, sessionId: 's1' };
 
   it('accepts a token whose session is active', async () => {
@@ -113,8 +141,8 @@ describe('JwtStrategy session check', () => {
 
 describe('JwtStrategy CSRF rule for the session cookie (IW-AUD-017)', () => {
   const user = { findUnique: jest.fn().mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false }) };
-  const organizationMember = { findFirst: jest.fn().mockResolvedValue({ role: 'MEMBER' }) };
-  const organization = { findUnique: jest.fn().mockResolvedValue({ settings: {} }) };
+  const organizationMember = { findFirst: jest.fn().mockResolvedValue({ role: 'MEMBER' }), count: jest.fn().mockResolvedValue(0) };
+  const organization = { findUnique: jest.fn().mockResolvedValue({ settings: {} }), count: jest.fn().mockResolvedValue(0) };
   const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, organizationMember, organization } as never);
   const call = (method: string, headers: Record<string, string>) => strategy.validate({ method, headers } as never, payload);
 

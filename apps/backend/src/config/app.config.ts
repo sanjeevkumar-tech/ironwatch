@@ -17,7 +17,6 @@ export default registerAs('app', () => ({
   uploadDir: process.env.UPLOAD_DIR || './uploads',
   maxUploadSizeMb: parseInt(process.env.MAX_UPLOAD_SIZE_MB || '500', 10),
   adminEmail: process.env.ADMIN_EMAIL || 'admin@nexusbmc.local',
-  adminPassword: process.env.ADMIN_PASSWORD || 'Admin@NexusBMC2024!',
   logLevel: process.env.LOG_LEVEL || 'debug',
   logFormat: process.env.LOG_FORMAT || 'json',
   logFileEnabled: process.env.LOG_FILE_ENABLED === 'true',

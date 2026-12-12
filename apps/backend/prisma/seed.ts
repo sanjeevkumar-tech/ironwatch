@@ -6,10 +6,14 @@ const prisma = new PrismaClient();
 async function main() {
   console.info('🌱 Starting database seed...');
 
-  // Create super admin user
-  const adminPasswordHash = await argon2.hash(
-    process.env.ADMIN_PASSWORD || 'Admin@NexusBMC2024!',
-  );
+  // Create super admin user. In production never with the password printed in the docs (IW-AUD-013):
+  // the seed only creates the account once, so this matters for a new installation.
+  const DOC_DEFAULT = 'Admin@NexusBMC2024!';
+  const chosen = process.env.ADMIN_PASSWORD || DOC_DEFAULT;
+  if (process.env.NODE_ENV === 'production' && (chosen === DOC_DEFAULT || chosen.length < 12)) {
+    throw new Error('Set ADMIN_PASSWORD in .env to a random value of at least 12 characters (openssl rand -base64 18); the documented default is refused in production.');
+  }
+  const adminPasswordHash = await argon2.hash(chosen);
 
   const adminUser = await prisma.user.upsert({
     where: { email: process.env.ADMIN_EMAIL || 'admin@nexusbmc.local' },

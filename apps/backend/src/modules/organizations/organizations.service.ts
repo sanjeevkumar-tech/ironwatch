@@ -142,7 +142,10 @@ export class OrganizationsService {
     const current = await this.prisma.organization.findUnique({ where: { id }, select: { settings: true } });
     if (!current) throw new NotFoundException('Organization not found');
 
-    const { settings, ldap, saml, notifications, security, features, ...scalar } = dto;
+    const { settings, ldap, saml, notifications, security: securityPatch, features, ...scalar } = dto;
+    // "Require 2-step sign-in for admins" is the owner's decision, made and audited through
+    // PUT /system/security-policy: an admin saving the settings page cannot switch it off here (IW-AUD-039)
+    const security = securityPatch ? Object.fromEntries(Object.entries(securityPatch).filter(([k]) => k !== 'requireAdminMfa')) : undefined;
     const merged: SettingsBlob = { ...((current.settings ?? {}) as SettingsBlob), ...(settings ?? {}) };
 
     const incoming: Partial<Record<Section, Record<string, unknown> | undefined>> = {
