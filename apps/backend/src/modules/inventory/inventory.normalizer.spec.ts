@@ -182,6 +182,22 @@ describe('GPUs and PCIe devices', () => {
     expect(named).toMatchObject({ deviceId: '20B5', model: 'A100 PCIe 80GB' });
   });
 
+  it('names an RTX PRO 6000 that AMI (ASRock Rack TURIN2D16-2T) lists by its slot "PCIE1"', () => {
+    // The fields as IronWatch stored them for 10.12.14.190: the name is the slot, the function has the ids
+    const fn = { DeviceClass: 'DisplayController', VendorId: '0x10DE', DeviceId: '0x2BB5' };
+    const d = normalizePcieDevice({ Id: '00_21_00', Name: 'PCIE1', Manufacturer: 'NVIDIA', Status: { Health: 'OK', State: 'Enabled' } }, fn);
+    expect(d).toMatchObject({ name: 'RTX PRO 6000 Blackwell Server Edition', slot: 'PCIE1', vendorId: '10DE', deviceId: '2BB5' });
+    expect(isGpuDevice(d)).toBe(true);
+    expect(gpuFromPcie(d)).toMatchObject({ name: 'RTX PRO 6000 Blackwell Server Edition', model: 'RTX PRO 6000 Blackwell Server Edition', memoryGiB: 96, slot: 'PCIE1' });
+    // A card the table does not know keeps the slot as its name, but the slot is not repeated as the model
+    const unknown = normalizePcieDevice({ Id: '00_C1_00', Name: 'PCIE4', Manufacturer: 'NVIDIA' }, { ...fn, DeviceId: '0x9999' });
+    expect(unknown).toMatchObject({ name: 'PCIE4', slot: 'PCIE4' });
+    expect(gpuFromPcie(unknown)).toMatchObject({ name: 'PCIE4', model: null, slot: 'PCIE4' });
+    // A slot given by the BMC itself still wins
+    const labelled = normalizePcieDevice({ Id: '00_E1_00', Name: 'PCIE5', Manufacturer: '', Slot: { Location: { PartLocation: { ServiceLabel: 'Riser 1' } } } }, { VendorId: '0x1000', DeviceId: '0x005D' });
+    expect(labelled).toMatchObject({ name: 'PCIE5', slot: 'Riser 1' });
+  });
+
   it('reads a GPU that iDRAC / iLO list under Processors', () => {
     const r = { Id: 'Video.Slot.3-1', Name: 'GPU 1', ProcessorType: 'GPU', Manufacturer: 'NVIDIA', Model: 'NVIDIA A100-PCIE-40GB', MemorySummary: { TotalMemorySizeMiB: 40960 }, FirmwareVersion: '92.00.45.00.03', SerialNumber: '1322120012345', Location: { PartLocation: { ServiceLabel: 'PCIe Slot 3' } }, Status: { Health: 'OK', State: 'Enabled' } };
     expect(isGpuProcessor(r)).toBe(true);

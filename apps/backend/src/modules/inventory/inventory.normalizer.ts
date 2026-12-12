@@ -438,6 +438,10 @@ const NVIDIA_GPUS: Record<string, { model: string; memoryGiB: number }> = {
   '1DB5': { model: 'V100 SXM2 16GB', memoryGiB: 16 }, '1DB6': { model: 'V100 PCIe 32GB', memoryGiB: 32 }, '1DF6': { model: 'V100S PCIe 32GB', memoryGiB: 32 },
   '1EB8': { model: 'T4', memoryGiB: 16 }, '2230': { model: 'RTX A6000', memoryGiB: 48 }, '2231': { model: 'RTX A5000', memoryGiB: 24 },
   '2204': { model: 'GeForce RTX 3090', memoryGiB: 24 }, '2684': { model: 'GeForce RTX 4090', memoryGiB: 24 },
+  '2329': { model: 'H20', memoryGiB: 96 }, '233B': { model: 'H200 NVL', memoryGiB: 141 }, '26BA': { model: 'L20', memoryGiB: 48 },
+  '26B1': { model: 'RTX 6000 Ada Generation', memoryGiB: 48 }, '2BB1': { model: 'RTX PRO 6000 Blackwell Workstation Edition', memoryGiB: 96 },
+  '2BB4': { model: 'RTX PRO 6000 Blackwell Max-Q Workstation Edition', memoryGiB: 96 },
+  '2BB5': { model: 'RTX PRO 6000 Blackwell Server Edition', memoryGiB: 96 },
 };
 
 /** "0x10DE", "10DE", "4139" (decimal, HPE) or "10DE27B8" (vendor+device, AMI) → "10DE". */
@@ -454,6 +458,8 @@ export function pciId(v: unknown, part: 'vendor' | 'device' = 'vendor'): string 
 }
 
 const CODE_NAME = /^(PCIeDevice_)?[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}$/i;
+/** AMI MegaRAC on ASRock Rack boards names a card by its slot: "PCIE1", "PCIE4" is where it sits, not what it is */
+const SLOT_NAME = /^(PCIE|SLOT)\s*\d+$/i;
 /** AMI MegaRAC descriptions are codes, not names: "10DE NIC Slot 2", "1022 UNCL Onboard" */
 const AMI_DESC = /^[0-9A-F]{4}\s*[A-Z-]+\s*(Slot\s*\d+|Onboard)$/i;
 /** NVIDIA devices that are not GPUs: the NVSwitch fabric chips of V100, A100 and H100 systems */
@@ -487,20 +493,21 @@ export function normalizePcieDevice(r: R, fn: R | null): HwPcieDevice {
   const id = str(r.Id) ?? str(r.Name) ?? 'pcie';
   const rawName = named(r.Name);
   const desc = named(r.Description);
-  const name = rawName && !CODE_NAME.test(rawName) && rawName !== id ? rawName : desc && !AMI_DESC.test(desc) ? desc : null;
+  const slotName = rawName && SLOT_NAME.test(rawName) ? rawName : null;
+  const name = rawName && !slotName && !CODE_NAME.test(rawName) && rawName !== id ? rawName : desc && !AMI_DESC.test(desc) ? desc : null;
   const known = vendorId === '10DE' && deviceId ? NVIDIA_GPUS[deviceId] : undefined;
   const slotObj = obj(obj(obj(r.Slot).Location).PartLocation);
   const descSlot = desc?.match(/Slot\s*(\d+)$/i);
   return {
     ...health(r),
     id,
-    name: name ?? known?.model ?? null,
+    name: name ?? known?.model ?? slotName,
     manufacturer: man && !manIsCode ? man : vendorId ? (PCI_VENDORS[vendorId] ?? null) : null,
     model: named(r.Model) ?? known?.model ?? null,
     vendorId,
     deviceId,
     deviceClass: str(fn?.DeviceClass) ?? (str(r.DeviceType) === 'GPU' ? 'DisplayController' : null),
-    slot: str(slotObj.ServiceLabel) ?? (descSlot ? `Slot ${descSlot[1]}` : desc && /Onboard$/i.test(desc) ? 'Onboard' : null),
+    slot: str(slotObj.ServiceLabel) ?? slotName ?? (descSlot ? `Slot ${descSlot[1]}` : desc && /Onboard$/i.test(desc) ? 'Onboard' : null),
     firmware: str(r.FirmwareVersion),
     serialNumber: str(r.SerialNumber),
     partNumber: str(r.PartNumber),
@@ -528,7 +535,8 @@ export function gpuFromPcie(d: HwPcieDevice): HwGpu {
     id: d.id,
     name: d.name ?? known?.model ?? d.model ?? unnamed,
     manufacturer: d.manufacturer,
-    model: known?.model ?? d.model ?? d.name,
+    // a slot label ("PCIE1") is not a model: leave the model empty rather than repeat the slot
+    model: known?.model ?? d.model ?? (d.name && !SLOT_NAME.test(d.name) ? d.name : null),
     memoryGiB: known?.memoryGiB ?? null,
     firmware: d.firmware,
     serialNumber: d.serialNumber,
