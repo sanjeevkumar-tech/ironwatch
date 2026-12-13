@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 
 export class LoginDto {
   @ApiPropertyOptional({ example: 'admin@nexusbmc.local' })
@@ -27,6 +27,16 @@ export class LoginDto {
   @IsString()
   @Length(6, 8)
   mfaCode?: string;
+
+  /**
+   * Sent by login pages built before this fix next to mfaCode. Not used: the code alone is checked.
+   * Accepted so those pages are not refused with 400 (forbidNonWhitelisted).
+   */
+  @ApiPropertyOptional({ description: 'Ignored; accepted for older login pages' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  mfaToken?: string;
 
   @ApiPropertyOptional({ description: 'Organization ID to context switch into' })
   @IsOptional()

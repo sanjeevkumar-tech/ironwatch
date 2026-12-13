@@ -49,7 +49,6 @@ export default function LoginPage() {
       .catch(() => setLdapEnabled(false));
   }, []);
   const [requiresMfa, setRequiresMfa] = useState(false);
-  const [mfaToken, setMfaToken] = useState('');
 
   const form = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -96,7 +95,6 @@ export default function LoginPage() {
 
       if (requiresMfa && data.mfaCode) {
         payload.mfaCode = data.mfaCode;
-        payload.mfaToken = mfaToken;
       }
 
       const response = await api.post<{ data: LoginResponse }>('/auth/login', payload);
@@ -104,7 +102,6 @@ export default function LoginPage() {
 
       if (res.requiresMfa) {
         setRequiresMfa(true);
-        setMfaToken((res as LoginResponse & { mfaToken?: string }).mfaToken ?? '');
         toast.info('Please enter your MFA code');
         return;
       }
