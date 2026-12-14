@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AssetStatus, AssetType, CredentialType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
+import { PaginationDto, paginate, sortOf } from '../../common/dto/pagination.dto';
+
+/** Columns a server list may be sorted by (IW-AUD-051). */
+const ASSET_SORT_FIELDS = ['createdAt', 'updatedAt', 'hostname', 'ipAddress', 'ipmiAddress', 'status', 'vendor', 'model', 'serialNumber', 'datacenter', 'rack', 'assetType', 'lastSeenAt'] as const;
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
 import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../../common/access/access.service';
@@ -75,7 +78,7 @@ export class AssetsService {
             select: { metrics: true, eventLogs: true, alertEvents: true },
           },
         },
-        orderBy: { [pagination.sortBy || 'createdAt']: pagination.sortOrder || 'desc' },
+        orderBy: sortOf(pagination, ASSET_SORT_FIELDS),
         skip: pagination.skip,
         take: pagination.limit,
       }),

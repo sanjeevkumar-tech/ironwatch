@@ -1,4 +1,5 @@
-import { Controller, Body, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Body, Get, Param, Post, Query } from '@nestjs/common';
+import { IsIn } from 'class-validator';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
 import { VmwareService } from './vmware.service';
@@ -6,6 +7,12 @@ import { PaginationDto } from '../../common/dto/pagination.dto';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
+
+/** A class, so the global ValidationPipe checks it (an inline type compiles to Object and is not checked, IW-AUD-051). */
+class VmPowerDto {
+  @IsIn(['powerOn', 'powerOff', 'reset', 'suspend'])
+  action: 'powerOn' | 'powerOff' | 'reset' | 'suspend';
+}
 
 @ApiTags('VMware')
 @ApiBearerAuth('JWT-auth')
@@ -107,7 +114,7 @@ export class VmwareController {
   async vmPowerAction(
     @Param('vmId') vmId: string,
     @OrganizationId() orgId: string,
-    @Body() body: { action: string },
+    @Body() body: VmPowerDto,
   ) {
     // The VM must belong to a host of this organization; the service then checks power on that host
     const hostId = await this.vmwareService.hostOfVm(vmId, orgId);
@@ -115,7 +122,8 @@ export class VmwareController {
       case 'powerOff': return this.vmwareService.powerOffVM(vmId, hostId, orgId);
       case 'reset': return this.vmwareService.rebootVM(vmId, hostId, orgId);
       case 'suspend': return this.vmwareService.suspendVM(vmId, hostId, orgId);
-      default: return this.vmwareService.powerOnVM(vmId, hostId, orgId);
+      case 'powerOn': return this.vmwareService.powerOnVM(vmId, hostId, orgId);
+      default: throw new BadRequestException('action must be powerOn, powerOff, reset or suspend');
     }
   }
 
@@ -126,7 +134,7 @@ export class VmwareController {
   hostPowerAction(
     @Param('hostId') hostId: string,
     @OrganizationId() orgId: string,
-    @Body() body: { action: string },
+    @Body() body: VmPowerDto,
   ) {
     return { success: true, message: `Host power action '${body.action}' queued for host ${hostId}` };
   }

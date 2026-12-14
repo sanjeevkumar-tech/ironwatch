@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
-import { IsOptional, IsString } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { AlertingService } from './alerting.service';
 import { AlertEngineService } from './alert-engine.service';
@@ -26,6 +26,10 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Audited } from '../../common/interceptors/bmc-audit.interceptor';
+
+class TelegramChatsDto {
+  @IsOptional() @IsString() @MaxLength(200) botToken?: string;
+}
 
 @ApiTags('Alerting')
 @ApiBearerAuth('JWT-auth')
@@ -162,7 +166,7 @@ export class AlertingController {
   @Post('telegram/chats')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'List chats that messaged a Telegram bot, to pick the chat id' })
-  telegramChats(@Body() body: { botToken?: string }) {
+  telegramChats(@Body() body: TelegramChatsDto) {
     return this.alertingService.findTelegramChats(body?.botToken ?? '');
   }
 }

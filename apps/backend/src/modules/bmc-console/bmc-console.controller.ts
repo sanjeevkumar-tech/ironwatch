@@ -8,6 +8,7 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
+import { publicOrigin } from '../../common/utils/public-origin';
 
 @ApiTags('BMC web console')
 @ApiBearerAuth('JWT-auth')
@@ -22,7 +23,9 @@ export class BmcConsoleController {
   @ApiOperation({ summary: "Open the BMC's own web interface (iLO, iDRAC, ...) through IronWatch" })
   async open(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload, @Req() req: Request) {
     const { ticket, sessionId, expiresAt } = await this.consoles.open(assetId, orgId, user.sub, req.ip);
-    const base = this.consoles.consoleBaseUrl(req.get('x-forwarded-host') ?? req.get('host') ?? 'localhost', req.protocol);
+    // The host from configuration (APP_URL), not from the request's headers (IW-AUD-052)
+    const app = new URL(publicOrigin(req));
+    const base = this.consoles.consoleBaseUrl(app.host, app.protocol.replace(':', ''));
     return { url: `${base}/__ironwatch/start?ticket=${encodeURIComponent(ticket)}`, sessionId, expiresAt };
   }
 

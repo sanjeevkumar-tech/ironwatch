@@ -30,7 +30,7 @@ cd infrastructure/docker && docker compose ps && docker compose logs --tail=100 
 ```bash
 docker compose exec backend sh -c 'curl -s localhost:4000/api/v1/health/ready'   # readiness JSON
 docker compose exec backend npx prisma migrate status                          # migrations
-docker compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning info memory | head'
+docker compose exec redis redis-cli info memory | head     # the password comes from REDISCLI_AUTH in the container
 docker compose exec nginx nginx -t                                               # nginx config
 echo | openssl s_client -connect localhost:443 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -issuer -dates
 ```

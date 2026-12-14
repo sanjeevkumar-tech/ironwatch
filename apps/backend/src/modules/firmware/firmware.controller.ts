@@ -20,11 +20,16 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 class FirmwareQueryDto extends PaginationDto {
   @ApiPropertyOptional() @IsOptional() @IsString() status?: string;
+}
+
+class FirmwareUploadDto {
+  @IsOptional() @IsString() @MaxLength(40) component?: string;
+  @IsOptional() @IsString() @MaxLength(100) targetVersion?: string;
 }
 
 @ApiTags('Firmware')
@@ -87,7 +92,7 @@ export class FirmwareController {
     @OrganizationId() orgId: string,
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: JwtPayload,
-    @Body() body: { component?: string; targetVersion?: string },
+    @Body() body: FirmwareUploadDto,
   ) {
     return this.firmwareService.uploadFirmware(assetId, orgId, file, user.sub, {
       component: body?.component,

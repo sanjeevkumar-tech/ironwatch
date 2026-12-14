@@ -60,7 +60,8 @@ async function bootstrap() {
   app.use(compression());
 
   // Cookie parser
-  app.use(cookieParser(configService.get<string>('app.sessionSecret')));
+  // No signed cookies are used, so no cookie secret (the old SESSION_SECRET copied JWT_REFRESH_SECRET, IW-AUD-058)
+  app.use(cookieParser());
 
   // CORS
   app.enableCors({

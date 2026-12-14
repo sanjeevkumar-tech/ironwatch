@@ -16,7 +16,8 @@ those needs `docker compose build frontend`.
 | `BACKEND_PUBLIC_URL` | `https://ironwatch.example.com` | Where BMCs download ISOs/firmware. |
 | `DB_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
 | `DB_APP_USER` / `DB_APP_PASSWORD` | `ironwatch_app` / 48 hex chars | The role the API connects as: read and write rows only (no CREATE, ALTER, DROP, extensions or `COPY ... PROGRAM`). The backend creates it and its grants at start. Set both or neither; without them the API uses `DB_USER`. |
-| `REDIS_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
+| `REDIS_PASSWORD` | 48 hex chars | `openssl rand -hex 24`. Written into a redis config file inside the container, not onto its command line, so keep it to letters and digits. |
+| `APP_URL` / `PUBLIC_APP_URL` | `https://ironwatch.example.com` | The address links handed out by IronWatch point to (console, shared console, portal sign-in). `PUBLIC_APP_URL` wins when set; the request's Host header is used only when neither is set (development). |
 | `JWT_SECRET` | 96 hex chars | `openssl rand -hex 48`. ≥ 32 chars or the backend refuses to start. |
 | `JWT_REFRESH_SECRET` | 96 hex chars | Different from `JWT_SECRET`. |
 | `ENCRYPTION_KEY` | 64 hex chars | `openssl rand -hex 32`. Encrypts stored BMC passwords and alert tokens. **Back it up; changing it makes saved credentials unreadable.** |

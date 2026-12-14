@@ -15,3 +15,20 @@ apps/backend/uploads
 apps/backend/logs
 infrastructure/docker/data
 .claude
+
+# Never send keys, dumps, recordings or audit material to the Docker daemon (IW-AUD-059).
+# The images copy only what their Dockerfiles name, but the whole context goes to the builder.
+infrastructure/docker/nginx/certs
+infrastructure/docker/backups
+infrastructure/docker/certbot/conf
+apps/backend/recordings
+security-audit
+**/*.key
+**/*.pem
+**/*.p12
+**/*.jks
+**/*.keystore
+**/*.dump
+**/*.dump.age
+# The phone app is built with "docker run" and a volume (apps/mobile/README.md), not from this context
+apps/mobile

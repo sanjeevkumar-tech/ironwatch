@@ -1,9 +1,20 @@
 /** Passwords printed in the docs and .env.example: never accepted for the first admin in production. */
 export const KNOWN_DEFAULT_PASSWORDS = ['Admin@NexusBMC2024!', 'admin', 'changeme', 'password'];
 
-/** In production, refuse to start on missing, default or short secrets instead of running insecurely. */
+/** Modes in which the built-in development secrets may be used; any other mode, also none, is checked. */
+const RELAXED_MODES = new Set(['development', 'test']);
+
+/**
+ * Refuse to start on missing, default or short secrets instead of running insecurely. This used to apply
+ * only with NODE_ENV=production, so a server started without NODE_ENV ran on the code's fallbacks (an
+ * all-zero ENCRYPTION_KEY, fixed JWT secrets). Now only development and test may, with a warning (IW-AUD-055).
+ */
 export function assertProductionSecrets() {
-  if (process.env.NODE_ENV !== 'production') return;
+  if (RELAXED_MODES.has(process.env.NODE_ENV ?? '')) {
+    const fallbacks = ['JWT_SECRET', 'JWT_REFRESH_SECRET', 'ENCRYPTION_KEY'].filter((n) => !process.env[n] || /^0+$/.test(process.env[n] ?? ''));
+    if (fallbacks.length) console.warn(`[startup] ${process.env.NODE_ENV} mode: built-in development values for ${fallbacks.join(', ')}. Never use them on a server.`);
+    return;
+  }
   const problems: string[] = [];
   const weak = (name: string, min: number) => {
     const v = process.env[name] ?? '';
@@ -21,7 +32,7 @@ export function assertProductionSecrets() {
     problems.push('ADMIN_PASSWORD must not be a documented default and needs at least 12 characters (openssl rand -base64 18)');
   }
   if (problems.length) {
-    console.error(`[startup] Refusing to start in production:\n  - ${problems.join('\n  - ')}`);
+    console.error(`[startup] Refusing to start (NODE_ENV=${process.env.NODE_ENV || 'unset'}):\n  - ${problems.join('\n  - ')}`);
     process.exit(1);
   }
 }

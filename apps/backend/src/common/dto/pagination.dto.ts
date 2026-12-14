@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class PaginationDto {
   @ApiPropertyOptional({ description: 'Page number', default: 1, minimum: 1 })
@@ -30,12 +30,21 @@ export class PaginationDto {
 
   @ApiPropertyOptional({ description: 'Sort direction', enum: ['asc', 'desc'], default: 'desc' })
   @IsOptional()
-  @IsString()
+  @IsIn(['asc', 'desc'])
   sortOrder?: 'asc' | 'desc' = 'desc';
 
   get skip(): number {
     return ((this.page || 1) - 1) * (this.limit || 20);
   }
+}
+
+/**
+ * orderBy from the query, limited to columns the list may be sorted by (IW-AUD-051): sortBy went into
+ * Prisma as given, so a list of users could be ordered by passwordHash or mfaSecret.
+ */
+export function sortOf(pagination: Pick<PaginationDto, 'sortBy' | 'sortOrder'>, allowed: readonly string[], fallback = 'createdAt') {
+  const field = pagination.sortBy && allowed.includes(pagination.sortBy) ? pagination.sortBy : fallback;
+  return { [field]: pagination.sortOrder === 'asc' ? 'asc' : 'desc' } as Record<string, 'asc' | 'desc'>;
 }
 
 export interface PaginatedResult<T> {

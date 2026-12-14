@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ApiKeyAuth, ApiKeyGuard, RequireScope } from './api-key.guard';
 import type { AuthenticatedKey } from './api-keys.service';
 import { IntegrationsService, POWER } from './integrations.service';
+import { publicOrigin } from '../../common/utils/public-origin';
 
 class ListQuery {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
@@ -42,14 +43,8 @@ class SsoDto {
   @IsOptional() @IsString() @MaxLength(120) name?: string;
 }
 
-/** Address of this IronWatch as the customer's browser reaches it. */
-export function publicOrigin(req: Request) {
-  const configured = process.env.PUBLIC_APP_URL?.trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  const host = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0].trim() || req.headers.host || 'localhost';
-  const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0].trim() || req.protocol || 'https';
-  return `${proto}://${host}`;
-}
+/** Address of this IronWatch as the customer's browser reaches it: from configuration (IW-AUD-052). */
+export { publicOrigin };
 
 /**
  * Integration API for WHMCS and scripts. Signed in with an API key only (`X-API-Key`), never with a user session.

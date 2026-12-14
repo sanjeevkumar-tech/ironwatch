@@ -8,6 +8,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
+import { IsInt, IsOptional } from 'class-validator';
 
 /** Never send the stored VNC password of a shared console back to a browser. */
 const withoutSecrets = ({ vncPassword: _vnc, ...rest }: KvmSession) => rest;
@@ -22,6 +23,10 @@ export const publicView = ({ vncPassword: _vnc, token: _token, host: _host, port
 export function maySeeSession(session: KvmSession, user: JwtPayload): boolean {
   if (session.orgId !== user.orgId && !user.isSuperAdmin) return false;
   return session.userId === user.sub || user.isSuperAdmin || user.orgRole === OrgRole.ADMIN || user.orgRole === OrgRole.OWNER;
+}
+
+class KvmSessionDto {
+  @IsOptional() @IsInt() port?: number;
 }
 
 @ApiTags('KVM')
@@ -46,7 +51,7 @@ export class KvmController {
     @Param('assetId') assetId: string,
     @OrganizationId() orgId: string,
     @CurrentUser() user: JwtPayload,
-    @Body() body: { port?: number } = {},
+    @Body() body: KvmSessionDto = {},
   ) {
     const session = await this.kvmService.createSession(assetId, orgId, user.sub, { port: body?.port ? Number(body.port) : undefined });
     return { ...withoutSecrets(session), wsPath: `/kvm/ws?sessionId=${session.id}&token=${session.token}` };

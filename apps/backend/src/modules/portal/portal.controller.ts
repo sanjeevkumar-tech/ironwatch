@@ -14,6 +14,7 @@ import { IpmiService } from '../ipmi/ipmi.service';
 import { ConsoleShareService } from '../console-share/console-share.service';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import type { HwInventory } from '../inventory/inventory.normalizer';
+import { publicOrigin } from '../../common/utils/public-origin';
 
 const POWER = { on: 'power_on', off: 'power_off', restart: 'reset' } as const;
 
@@ -129,9 +130,7 @@ export class PortalController {
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @ApiOperation({ summary: 'Open the server console: returns a 5-minute console link' })
   async console(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload, @Req() req: Request) {
-    const host = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0].trim() || req.headers.host || 'localhost';
-    const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0].trim() || req.protocol || 'https';
-    const origin = process.env.PUBLIC_APP_URL?.trim().replace(/\/+$/, '') || `${proto}://${host}`;
+    const origin = publicOrigin(req); // configuration, not the request's Host (IW-AUD-052)
     try {
       const share = await this.shares.create(id, orgId, user.sub, origin);
       return { url: share.url, minutes: share.minutes };

@@ -10,15 +10,10 @@ import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
+import { publicOrigin } from '../../common/utils/public-origin';
 
-/** Public address of the web app as the browser used it (nginx sets the forwarded headers). */
-function originOf(req: Request): string {
-  const configured = process.env.PUBLIC_APP_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, '');
-  const host = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0].trim() || req.headers.host || 'localhost';
-  const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0].trim() || req.protocol || 'https';
-  return `${proto}://${host}`;
-}
+/** Public address of the web app: configuration, not the request's Host (IW-AUD-052). */
+const originOf = (req: Request): string => publicOrigin(req);
 
 @ApiTags('KVM')
 @ApiBearerAuth('JWT-auth')

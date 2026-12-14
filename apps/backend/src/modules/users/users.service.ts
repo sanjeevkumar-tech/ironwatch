@@ -7,7 +7,10 @@ import {
 import * as argon2 from 'argon2';
 import { AuthProvider, OrgRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
+import { PaginationDto, paginate, sortOf } from '../../common/dto/pagination.dto';
+
+/** Columns a user list may be sorted by: never password, 2-step or token fields (IW-AUD-051). */
+const USER_SORT_FIELDS = ['createdAt', 'updatedAt', 'email', 'username', 'firstName', 'lastName', 'lastLoginAt'] as const;
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
 
 @Injectable()
@@ -49,7 +52,7 @@ export class UsersService {
           updatedAt: true,
           ...(actor && !actor.isSuperAdmin && { memberships: { where: { organizationId: actor.orgId ?? '-' }, select: { isActive: true } } }),
         },
-        orderBy: { [pagination.sortBy || 'createdAt']: pagination.sortOrder || 'desc' },
+        orderBy: sortOf(pagination, USER_SORT_FIELDS),
         skip: pagination.skip,
         take: pagination.limit,
       }),

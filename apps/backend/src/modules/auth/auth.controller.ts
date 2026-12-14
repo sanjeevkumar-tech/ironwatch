@@ -29,6 +29,7 @@ import { assertCookieRequestFromApp, isWebClient } from '../../common/utils/web-
 import { resolveEgressHost } from '../../common/utils/egress';
 import { isIP } from 'net';
 import { Audited } from '../../common/interceptors/bmc-audit.interceptor';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 
 /** Scope of the refresh-token cookie: the auth endpoints that need it (refresh, logout). */
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -54,6 +55,11 @@ function tokensFor(req: Request, tokens: TokenPair): Partial<TokenPair> {
   if (isWebClient(req)) return { expiresIn: tokens.expiresIn };
   const { refreshExpiresAt: _refreshExpiresAt, ...body } = tokens;
   return body;
+}
+
+class LogoutDto {
+  @IsOptional() @IsBoolean() logoutAll?: boolean;
+  @IsOptional() @IsString() @MaxLength(512) refreshToken?: string;
 }
 
 @ApiTags('Authentication')
@@ -157,7 +163,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Logout from current session' })
   async logout(
     @CurrentUser() user: JwtPayload,
-    @Body() body: { logoutAll?: boolean; refreshToken?: string },
+    @Body() body: LogoutDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {

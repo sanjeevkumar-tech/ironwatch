@@ -8,7 +8,6 @@ export default registerAs('app', () => ({
   apiPrefix: process.env.API_PREFIX || 'api/v1',
   url: process.env.APP_URL || 'http://localhost:3000',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:3000',
-  sessionSecret: process.env.SESSION_SECRET || 'nexusbmc-session-secret',
   encryptionKey: process.env.ENCRYPTION_KEY || '0'.repeat(64),
   bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS || '12', 10),
   rateLimitTtl: parseInt(process.env.RATE_LIMIT_TTL || '60', 10),

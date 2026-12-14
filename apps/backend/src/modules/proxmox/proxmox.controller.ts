@@ -8,6 +8,11 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { IsIn, IsOptional } from 'class-validator';
+
+class VmPowerDto {
+  @IsOptional() @IsIn(['start', 'stop', 'shutdown', 'reboot', 'suspend', 'resume']) action?: VmAction;
+}
 
 @ApiTags('Proxmox')
 @ApiBearerAuth('JWT-auth')
@@ -90,7 +95,7 @@ export class ProxmoxController {
   vmPowerAction(
     @Param('vmId') vmId: string,
     @OrganizationId() orgId: string,
-    @Body() body: { action: VmAction },
+    @Body() body: VmPowerDto,
   ) {
     return this.proxmoxService.vmActionById(vmId, orgId, body?.action ?? 'start');
   }
