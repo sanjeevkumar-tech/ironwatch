@@ -18,7 +18,7 @@ services:
   # Database
   # ============================================================
   postgres:
-    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
     container_name: nexusbmc-postgres
     restart: unless-stopped
     logging: *logging
@@ -186,7 +186,7 @@ services:
   # Daily database backups -> ./backups (see docs/GO-LIVE.md to restore)
   # ============================================================
   db-backup:
-    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
     container_name: nexusbmc-db-backup
     restart: unless-stopped
     logging: *logging
