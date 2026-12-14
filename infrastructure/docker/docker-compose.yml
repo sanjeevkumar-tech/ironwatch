@@ -28,7 +28,7 @@ services:
   # Database
   # ============================================================
   postgres:
-    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: nexusbmc-postgres
     <<: *hardened
     # Root entrypoint prepares the data folder, then runs as the postgres user
@@ -219,7 +219,7 @@ services:
   # Daily database backups -> ./backups (see docs/GO-LIVE.md to restore)
   # ============================================================
   db-backup:
-    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: nexusbmc-db-backup
     <<: *hardened
     # Writes into ./backups, owned by the deploy user, and gives the dumps to that user
