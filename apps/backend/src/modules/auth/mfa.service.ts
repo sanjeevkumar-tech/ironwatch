@@ -2,7 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { authenticator } from 'otplib';
 import * as QRCode from 'qrcode';
-import * as crypto from 'crypto';
+import { generateBackupCodes, hashBackupCode, matchBackupCode, openMfaSecret, sealMfaSecret } from '../../common/utils/mfa-secret';
 
 export interface MfaSetupResult {
   secret: string;
@@ -36,7 +36,10 @@ export class MfaService {
     };
   }
 
-  verifyToken(token: string, secret: string): boolean {
+  /** Checks a code against the stored secret (encrypted, or plain from before IW-AUD-045). */
+  verifyToken(token: string, stored: string): boolean {
+    const secret = openMfaSecret(stored, this.key());
+    if (!secret) return false;
     try {
       return authenticator.verify({ token: token.replace(/\s/g, ''), secret });
     } catch {
@@ -44,20 +47,26 @@ export class MfaService {
     }
   }
 
+  /** What goes into User.mfaSecret: the secret encrypted with ENCRYPTION_KEY. */
+  sealSecret(secret: string): string {
+    return sealMfaSecret(secret, this.key());
+  }
+
+  private key(): string {
+    return this.configService.get<string>('app.encryptionKey') || process.env.ENCRYPTION_KEY || '0'.repeat(64);
+  }
+
+  /** Ten one-time codes, 50 bits each (XXXXX-XXXXX). */
   generateBackupCodes(count = 10): string[] {
-    return Array.from({ length: count }, () =>
-      crypto.randomBytes(4).toString('hex').toUpperCase(),
-    );
+    return generateBackupCodes(count);
   }
 
   hashBackupCode(code: string): string {
-    return crypto.createHash('sha256').update(code.toUpperCase().replace(/-/g, '')).digest('hex');
+    return hashBackupCode(code, this.key());
   }
 
   validateBackupCode(inputCode: string, hashedCodes: string[]): number {
-    const normalizedInput = inputCode.toUpperCase().replace(/-/g, '').trim();
-    const inputHash = crypto.createHash('sha256').update(normalizedInput).digest('hex');
-    const index = hashedCodes.indexOf(inputHash);
+    const index = matchBackupCode(inputCode, hashedCodes, this.key());
     if (index === -1) {
       throw new BadRequestException('Invalid backup code');
     }

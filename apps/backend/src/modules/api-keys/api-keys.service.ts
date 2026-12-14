@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { API_KEY_SCOPES } from '../../common/access/access-rules';
+import { openMfaSecret } from '../../common/utils/mfa-secret';
 
 type Actor = { sub: string; isSuperAdmin?: boolean };
 
@@ -147,7 +148,7 @@ export class ApiKeysService {
   private async proveIdentity(orgId: string, actor: Actor, password: string, code: string | undefined, ip?: string) {
     const me = await this.prisma.user.findUnique({ where: { id: actor.sub }, select: { passwordHash: true, mfaEnabled: true, mfaSecret: true } });
     const passwordOk = !!me?.passwordHash && (await argon2.verify(me.passwordHash, password).catch(() => false));
-    const codeOk = !me?.mfaEnabled || (!!code && !!me.mfaSecret && authenticator.check(code.replace(/\s/g, ''), me.mfaSecret));
+    const codeOk = !me?.mfaEnabled || (!!code && !!me.mfaSecret && authenticator.check(code.replace(/\s/g, ''), openMfaSecret(me.mfaSecret) ?? ''));
     if (!passwordOk || !codeOk) {
       await this.audit.log({ orgId, userId: actor.sub, action: 'API_KEY_CREATE', resource: 'api_key', status: 'failure', ipAddress: ip });
       throw new ForbiddenException(me?.mfaEnabled ? 'Your password or 2-step code is not correct' : 'Your password is not correct');

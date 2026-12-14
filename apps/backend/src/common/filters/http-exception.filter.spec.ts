@@ -115,6 +115,39 @@ describe('HttpExceptionFilter', () => {
     expect(jsonArg.success).toBe(false);
   });
 
+  describe('in production (IW-AUD-054)', () => {
+    const env = process.env.NODE_ENV;
+    beforeEach(() => (process.env.NODE_ENV = 'production'));
+    afterEach(() => (process.env.NODE_ENV = env));
+    const body = (host: ArgumentsHost) => (captureResponse(host).statusFn.mock.results[0].value.json as jest.Mock).mock.calls[0][0];
+
+    it('answers a server error with a reference, not its internal text', () => {
+      const host = buildHost();
+      filter.catch(new Error('connect ECONNREFUSED 10.0.0.5:5432 at /app/node_modules/pg/lib'), host);
+      const b = body(host);
+      expect(b.statusCode).toBe(500);
+      expect(b.message).toMatch(/^Something went wrong on the server\. Reference: [0-9a-f]{12}$/);
+      expect(b.reference).toMatch(/^[0-9a-f]{12}$/);
+      expect(JSON.stringify(b)).not.toContain('ECONNREFUSED');
+    });
+
+    it('names only user-facing fields in a duplicate error', () => {
+      const dup = (target: string[]) => new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '5', meta: { target } });
+      let host = buildHost();
+      filter.catch(dup(['email']), host);
+      expect(body(host).message).toBe('A record with this email already exists');
+      host = buildHost();
+      filter.catch(dup(['organizationId', 'tokenHash']), host);
+      expect(body(host).message).toBe('A record with these values already exists');
+    });
+
+    it('still passes on the message of an intended HTTP error', () => {
+      const host = buildHost();
+      filter.catch(new HttpException('Server not found', 404), host);
+      expect(body(host).message).toBe('Server not found');
+    });
+  });
+
   it('includes the request path in the response body', () => {
     const host = buildHost('/api/v1/assets', 'DELETE');
     filter.catch(new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED), host);

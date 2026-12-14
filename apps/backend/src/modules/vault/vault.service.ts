@@ -13,6 +13,7 @@ import { AccessService } from '../../common/access/access.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RedfishService, describeAxiosError } from '../redfish/redfish.service';
+import { openMfaSecret } from '../../common/utils/mfa-secret';
 
 /** Passwords BMCs ship with, or that people commonly leave on them. */
 const DEFAULT_PASSWORDS = ['calvin', 'admin', 'password', 'passw0rd', '0penbmc', 'openbmc', 'superuser', 'changeme', 'root', 'administrator', 'admin123', '12345678', 'ADMIN', 'default', 'toor', 'cmb9.admin'];
@@ -200,7 +201,7 @@ export class VaultService {
     const membership = await this.prisma.organizationMember.findFirst({ where: { userId: actor.sub, organizationId: orgId, isActive: true }, select: { role: true } });
     if (!actor.isSuperAdmin && membership?.role !== OrgRole.OWNER) throw new ForbiddenException('Only owners can see stored BMC passwords');
     const passwordOk = !!me?.passwordHash && (await argon2.verify(me.passwordHash, proof.password).catch(() => false));
-    const codeOk = !me?.mfaEnabled || (!!proof.code && !!me.mfaSecret && authenticator.check(proof.code.replace(/\s/g, ''), me.mfaSecret));
+    const codeOk = !me?.mfaEnabled || (!!proof.code && !!me.mfaSecret && authenticator.check(proof.code.replace(/\s/g, ''), openMfaSecret(me.mfaSecret) ?? ''));
     if (!passwordOk || !codeOk) {
       await this.audit.log({ orgId, userId: actor.sub, action: 'BMC_PASSWORD_REVEAL', resource: 'credential', resourceId: credId, status: 'failure', ipAddress: ip });
       throw new ForbiddenException(me?.mfaEnabled ? 'Your password or 2-step code is not correct' : 'Your password is not correct');

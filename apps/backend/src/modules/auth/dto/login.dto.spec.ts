@@ -14,6 +14,11 @@ describe('LoginDto', () => {
     await expect(check({ login: 'admin', password: 'x', mfaCode: 'ABCD1234' })).resolves.toMatchObject({ mfaCode: 'ABCD1234' });
   });
 
+  it('accepts a backup code in the XXXXX-XXXXX form (IW-AUD-045)', async () => {
+    await expect(check({ login: 'admin', password: 'x', mfaCode: 'ABCDE-FGHJK' })).resolves.toMatchObject({ mfaCode: 'ABCDE-FGHJK' });
+    await expect(check({ login: 'admin', password: 'x', mfaCode: 'ABCDE-FGHJKL' })).rejects.toThrow();
+  });
+
   it('still refuses unknown fields', async () => {
     await expect(check({ email: 'a@b.co', password: 'x', isSuperAdmin: true })).rejects.toThrow();
   });

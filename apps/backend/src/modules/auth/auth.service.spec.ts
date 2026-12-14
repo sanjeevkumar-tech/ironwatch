@@ -90,6 +90,7 @@ const mfaServiceMock = {
     backupCodes: ['AAAA1111'],
   }),
   generateBackupCodes: jest.fn().mockReturnValue(['BACKUP1']),
+  sealSecret: jest.fn((s: string) => `enc:v1:sealed(${s})`),
   hashBackupCode: jest.fn().mockReturnValue('hashed_backup'),
   validateBackupCode: jest.fn().mockReturnValue(0),
 };
@@ -209,11 +210,11 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('increments failedLoginAttempts', async () => {
+    it('increments failedLoginAttempts atomically (IW-AUD-044)', async () => {
       await expect(service.login({ login: 'alice', password: 'wrong' })).rejects.toThrow();
       expect(prismaMock.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ failedLoginAttempts: 1 }),
+          data: expect.objectContaining({ failedLoginAttempts: { increment: 1 } }),
         }),
       );
     });
@@ -243,6 +244,40 @@ describe('AuthService', () => {
       await expect(
         service.login({ login: 'alice', password: 'any' }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('answers a wrong password on a locked account like any wrong password (IW-AUD-043)', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({ ...baseUser, lockedUntil: new Date(Date.now() + 3_600_000) });
+      argon2.verify.mockResolvedValueOnce(false);
+      await expect(service.login({ login: 'alice', password: 'wrong' })).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('does not lock the owner out from the address of their last sign-in (IW-AUD-044)', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({ ...baseUser, lockedUntil: new Date(Date.now() + 3_600_000), lastLoginIp: '198.51.100.7' });
+      await expect(service.login({ login: 'alice', password: 'right' }, '203.0.113.9')).rejects.toThrow(ForbiddenException);
+      await expect(service.login({ login: 'alice', password: 'right' }, '198.51.100.7')).resolves.toMatchObject({ requiresMfa: false });
+    });
+  });
+
+  describe('login() – unknown account (IW-AUD-043)', () => {
+    it('spends the same argon2 work as for a real account', async () => {
+      prismaMock.user.findFirst.mockResolvedValue(null);
+      argon2.verify.mockClear();
+      await expect(service.login({ login: 'nobody', password: 'x' })).rejects.toThrow(UnauthorizedException);
+      expect(argon2.verify).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('2-step secrets at start (IW-AUD-045)', () => {
+    it('encrypts secrets stored in plain text, once', async () => {
+      (prismaMock.user as Record<string, jest.Mock>).findMany = jest.fn().mockResolvedValue([
+        { id: 'u1', mfaSecret: 'PLAINSECRET' },
+        { id: 'u2', mfaSecret: 'enc:v1:already' },
+      ]);
+      prismaMock.user.update.mockClear();
+      await service.onModuleInit();
+      expect(prismaMock.user.update).toHaveBeenCalledTimes(1);
+      expect(prismaMock.user.update).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { mfaSecret: 'enc:v1:sealed(PLAINSECRET)' } });
     });
   });
 
@@ -283,9 +318,12 @@ describe('AuthService', () => {
         throw new BadRequestException('Invalid backup code');
       });
 
+      prismaMock.user.update.mockClear();
       await expect(
         service.login({ login: 'alice', password: 'correct', mfaCode: '000000' }),
       ).rejects.toThrow(UnauthorizedException);
+      // A wrong 2-step code counts toward the lock like a wrong password (IW-AUD-044)
+      expect(prismaMock.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { failedLoginAttempts: { increment: 1 } } }));
     });
   });
 
@@ -436,7 +474,8 @@ describe('AuthService', () => {
       await service.setupMfa('user-1');
 
       expect(prismaMock.user.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ mfaSecret: 'MFASECRET' }) }),
+        // Encrypted at rest (IW-AUD-045)
+        expect.objectContaining({ data: expect.objectContaining({ mfaSecret: 'enc:v1:sealed(MFASECRET)' }) }),
       );
     });
 

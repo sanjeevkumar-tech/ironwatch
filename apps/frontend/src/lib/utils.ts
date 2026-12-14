@@ -128,3 +128,19 @@ export function debounce<T extends (...args: unknown[]) => unknown>(fn: T, ms: n
     timer = setTimeout(() => fn(...args), ms);
   }) as T;
 }
+
+/**
+ * Where to go after signing in: a path on this site only (IW-AUD-053). Resolving it against the page's
+ * own origin catches "//evil", "/\evil", "https://evil" and the like; anything that lands on another
+ * origin goes to the dashboard.
+ */
+export function safeCallbackPath(back: string | null | undefined, origin: string, fallback = '/dashboard'): string {
+  if (!back || !back.startsWith('/')) return fallback;
+  try {
+    const url = new URL(back, origin);
+    if (url.origin !== origin) return fallback;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return fallback;
+  }
+}

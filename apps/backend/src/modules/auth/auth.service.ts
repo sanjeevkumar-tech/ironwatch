@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +15,7 @@ import { AuthProvider, OrgRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TokenService, TokenPair } from './token.service';
 import { MfaService } from './mfa.service';
+import { isSealedMfaSecret } from '../../common/utils/mfa-secret';
 import { LdapService } from './ldap.service';
 import { AuditService } from '../audit/audit.service';
 import { SecurityService } from '../security/security.service';
@@ -43,10 +45,12 @@ export interface AuthResult {
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly logger = new Logger(AuthService.name);
   private readonly MAX_FAILED_ATTEMPTS = 5;
   private readonly LOCKOUT_MINUTES = 30;
+  /** A real argon2 hash to verify against when the account does not exist (same work, same timing). */
+  private dummyHash?: Promise<string>;
 
   constructor(
     private prisma: PrismaService,
@@ -91,6 +95,19 @@ export class AuthService {
     return user;
   }
 
+  /** 2-step secrets stored before IW-AUD-045 were plain text: encrypt them once at start. */
+  async onModuleInit() {
+    try {
+      const plain = (await this.prisma.user.findMany({ where: { mfaSecret: { not: null } }, select: { id: true, mfaSecret: true } })).filter((u) => !isSealedMfaSecret(u.mfaSecret));
+      for (const u of plain) {
+        await this.prisma.user.update({ where: { id: u.id }, data: { mfaSecret: this.mfaService.sealSecret(u.mfaSecret!) } });
+      }
+      if (plain.length) this.logger.log(`Encrypted the 2-step sign-in secret of ${plain.length} account(s)`);
+    } catch (err) {
+      this.logger.warn(`Could not encrypt stored 2-step secrets: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
   async login(
     loginDto: LoginDto,
     ipAddress?: string,
@@ -113,14 +130,13 @@ export class AuthService {
       },
     });
 
+    // An unknown account costs the same argon2 work as a known one, and every wrong password gets the
+    // same answer: neither the timing nor a "locked" reply tells whether an account exists (IW-AUD-043)
     if (!user || !user.passwordHash) {
+      this.dummyHash ??= argon2.hash(crypto.randomBytes(16).toString('hex'));
+      await argon2.verify(await this.dummyHash, loginDto.password).catch(() => false);
       this.reportLoginFailure(identifier, ipAddress, userAgent, 'unknown_user');
       throw new UnauthorizedException('Invalid credentials');
-    }
-
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      this.reportLoginFailure(identifier, ipAddress, userAgent, 'locked');
-      throw new ForbiddenException(`Account is locked until ${user.lockedUntil.toISOString()}`);
     }
 
     const isValidPassword = await argon2.verify(user.passwordHash, loginDto.password);
@@ -128,6 +144,14 @@ export class AuthService {
       await this.incrementFailedAttempts(user.id);
       this.reportLoginFailure(identifier, ipAddress, userAgent, 'bad_password');
       throw new UnauthorizedException('Invalid credentials');
+    }
+
+    // Only someone who knows the password learns that the account is locked. The lock does not apply
+    // from the address of the last successful sign-in, so failed attempts from elsewhere cannot lock
+    // the owner out (IW-AUD-044).
+    if (user.lockedUntil && user.lockedUntil > new Date() && !(ipAddress && ipAddress === user.lastLoginIp)) {
+      this.reportLoginFailure(identifier, ipAddress, userAgent, 'locked');
+      throw new ForbiddenException(`Account is locked until ${user.lockedUntil.toISOString()} after repeated failed sign-ins`);
     }
 
     // Someone no organization has (any longer) is not let in: without an organization nothing would limit
@@ -164,6 +188,9 @@ export class AuthService {
             data: { mfaBackupCodes: updatedCodes },
           });
         } catch {
+          // A wrong 2-step code counts like a wrong password (IW-AUD-044)
+          await this.incrementFailedAttempts(user.id);
+          this.reportLoginFailure(identifier, ipAddress, userAgent, 'bad_mfa');
           throw new UnauthorizedException('Invalid MFA code');
         }
       }
@@ -321,7 +348,10 @@ export class AuthService {
     // 2-step sign-in applies to LDAP accounts too
     if (user.mfaEnabled) {
       if (!dto.mfaCode) return { user: this.formatUser(user), tokens: null as unknown as TokenPair, requiresMfa: true, organizations: [] };
-      if (!user.mfaSecret || !this.mfaService.verifyToken(dto.mfaCode, user.mfaSecret)) throw new UnauthorizedException('Invalid MFA code');
+      if (!user.mfaSecret || !this.mfaService.verifyToken(dto.mfaCode, user.mfaSecret)) {
+        await this.incrementFailedAttempts(user.id);
+        throw new UnauthorizedException('Invalid MFA code');
+      }
     }
 
     const orgMembership = user.memberships.find((m) => m.organizationId === dto.organizationId) ?? user.memberships[0];
@@ -413,7 +443,7 @@ export class AuthService {
     // Store secret temporarily (not activated until verified)
     await this.prisma.user.update({
       where: { id: userId },
-      data: { mfaSecret: secret },
+      data: { mfaSecret: this.mfaService.sealSecret(secret) },
     });
 
     return setupData;
@@ -494,31 +524,26 @@ export class AuthService {
     identifier: string,
     ip: string | undefined,
     userAgent: string | undefined,
-    reason: 'unknown_user' | 'bad_password' | 'locked',
+    reason: 'unknown_user' | 'bad_password' | 'bad_mfa' | 'locked',
   ) {
     void this.security
       .recordLoginFailure({ identifier, ip, userAgent, reason })
       .catch((err) => this.logger.warn(`Security recording failed: ${err instanceof Error ? err.message : err}`));
   }
 
+  /** One atomic increment, so parallel attempts cannot each read the same count (IW-AUD-044). */
   private async incrementFailedAttempts(userId: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({
+    const { failedLoginAttempts } = await this.prisma.user.update({
       where: { id: userId },
+      data: { failedLoginAttempts: { increment: 1 } },
       select: { failedLoginAttempts: true },
     });
-
-    const attempts = (user?.failedLoginAttempts || 0) + 1;
-    const shouldLock = attempts >= this.MAX_FAILED_ATTEMPTS;
-
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        failedLoginAttempts: attempts,
-        lockedUntil: shouldLock
-          ? new Date(Date.now() + this.LOCKOUT_MINUTES * 60 * 1000)
-          : null,
-      },
-    });
+    if (failedLoginAttempts >= this.MAX_FAILED_ATTEMPTS) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { lockedUntil: new Date(Date.now() + this.LOCKOUT_MINUTES * 60 * 1000) },
+      });
+    }
   }
 
   private formatUser(user: {

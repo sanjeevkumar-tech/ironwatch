@@ -272,7 +272,7 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
 
   // ── IronWatch login attempts ───────────────────────────────────────────────
 
-  async recordLoginFailure(input: { identifier: string; ip?: string | null; userAgent?: string; reason: 'unknown_user' | 'bad_password' | 'locked' }) {
+  async recordLoginFailure(input: { identifier: string; ip?: string | null; userAgent?: string; reason: 'unknown_user' | 'bad_password' | 'bad_mfa' | 'locked' }) {
     const ip = normalizeIp(input.ip);
     const target = (input.identifier || '(empty)').slice(0, 120);
     await this.prisma.securityEvent.create({
@@ -288,7 +288,9 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
             ? `Login with unknown account "${target}"${ip ? ` from ${ip}` : ''}`
             : input.reason === 'locked'
               ? `Login to locked account "${target}"${ip ? ` from ${ip}` : ''}`
-              : `Wrong password for "${target}"${ip ? ` from ${ip}` : ''}`,
+              : input.reason === 'bad_mfa'
+                ? `Wrong 2-step code for "${target}"${ip ? ` from ${ip}` : ''}`
+                : `Wrong password for "${target}"${ip ? ` from ${ip}` : ''}`,
         metadata: { reason: input.reason },
       },
     });

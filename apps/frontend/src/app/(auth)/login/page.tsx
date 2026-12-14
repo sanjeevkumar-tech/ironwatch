@@ -10,6 +10,7 @@ import { api, refreshSession } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import type { User, Organization } from '@/stores/auth.store';
 import { Eye, EyeOff, Loader2, Server, Shield } from 'lucide-react';
+import { safeCallbackPath } from '@/lib/utils';
 
 const loginSchema = z.object({
   login: z.string().min(1, 'Email or username is required'),
@@ -73,7 +74,7 @@ export default function LoginPage() {
     void refreshSession().then((ok) => {
       if (ok) {
         const back = new URLSearchParams(window.location.search).get('callbackUrl');
-        router.replace(back && back.startsWith('/') && !back.startsWith('//') ? back : '/dashboard');
+        router.replace(safeCallbackPath(back, window.location.origin));
       } else {
         void useAuthStore.getState().clearAuth();
         setResuming(false);
@@ -234,12 +235,12 @@ export default function LoginPage() {
                     {...form.register('mfaCode')}
                     type="text"
                     placeholder="000000"
-                    maxLength={6}
+                    maxLength={11}
                     autoComplete="one-time-code"
                     className="w-full rounded-lg border border-primary bg-primary/5 px-3 py-2 text-sm tracking-widest placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Enter the 6-digit code from your authenticator app
+                    Enter the 6-digit code from your authenticator app, or one of your backup codes
                   </p>
                 </div>
               )}

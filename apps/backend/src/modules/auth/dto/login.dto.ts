@@ -25,7 +25,8 @@ export class LoginDto {
   @ApiPropertyOptional({ description: 'MFA TOTP code (6 digits)', example: '123456' })
   @IsOptional()
   @IsString()
-  @Length(6, 8)
+  // 6-digit app code, or a backup code: XXXXX-XXXXX (11), or 8 hex from before IW-AUD-045
+  @Length(6, 11)
   mfaCode?: string;
 
   /**
