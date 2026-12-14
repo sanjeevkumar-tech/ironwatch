@@ -274,7 +274,7 @@ services:
   # Let's Encrypt certificate + renewal (COMPOSE_PROFILES=letsencrypt)
   # ============================================================
   certbot:
-    image: certbot/certbot:v3.0.1@sha256:4d8875e85a2af373262914e15c0a149e1985c5bbd05ac433fe4763f465020fcf
+    image: certbot/certbot:v5.11.0@sha256:4f127fb6dd85678252f90895a50ff724508d0623f159c8c846fb4203a012b430
     container_name: nexusbmc-certbot
     profiles: ["letsencrypt"]
     restart: unless-stopped
