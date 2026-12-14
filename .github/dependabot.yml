@@ -1,11 +1,18 @@
 # Proposes updates for the pinned digests and action SHAs (IW-AUD-031, IW-AUD-032).
 # Images and actions are pinned so nothing changes without a reviewed pull request.
+#
+# Major versions are NOT proposed: postgres 16 -> 19 changes the on-disk data format (a dump and
+# restore, not a pull request), and a new major of redis, nginx, certbot, node or an action can
+# change behaviour. Those upgrades are planned by hand. Minor, patch and digest updates come here.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: docker
     directories:
       - /apps/backend
@@ -13,7 +20,13 @@ updates:
       - /infrastructure/docker/console-browser
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: docker-compose
     directory: /infrastructure/docker
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
