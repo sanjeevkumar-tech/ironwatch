@@ -15,6 +15,7 @@ those needs `docker compose build frontend`.
 | `FRONTEND_URL` | `https://ironwatch.example.com` | CORS origin and `APP_URL` for links (invites, push, portal). One URL. Behind a shared host nginx see [DOMAIN.md](DOMAIN.md). |
 | `BACKEND_PUBLIC_URL` | `https://ironwatch.example.com` | Where BMCs download ISOs/firmware. |
 | `DB_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
+| `DB_APP_USER` / `DB_APP_PASSWORD` | `ironwatch_app` / 48 hex chars | The role the API connects as: read and write rows only (no CREATE, ALTER, DROP, extensions or `COPY ... PROGRAM`). The backend creates it and its grants at start. Set both or neither; without them the API uses `DB_USER`. |
 | `REDIS_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
 | `JWT_SECRET` | 96 hex chars | `openssl rand -hex 48`. ≥ 32 chars or the backend refuses to start. |
 | `JWT_REFRESH_SECRET` | 96 hex chars | Different from `JWT_SECRET`. |

@@ -6,6 +6,16 @@ name: nexusbmc
 # Open https://<DOMAIN>/ : nginx serves the UI and forwards /api, /socket.io, /kvm/ws and /agent/ws.
 # Full guide: docs/deploy/PRODUCTION.md
 
+# Every container starts without privileges it does not need (IW-AUD-029): no setuid gains
+# (no-new-privileges), no Linux capabilities except those listed per service, a cap on processes
+# and memory. Limits are several times what each uses on the VPS (Dec 2026: postgres 310 MB,
+# backend 130 MB), so they stop a runaway, not normal work.
+x-hardened: &hardened
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 # Keep container logs from filling the disk
 x-logging: &logging
   driver: json-file
@@ -20,6 +30,11 @@ services:
   postgres:
     image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     container_name: nexusbmc-postgres
+    <<: *hardened
+    # Root entrypoint prepares the data folder, then runs as the postgres user
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    pids_limit: 512
+    mem_limit: 2g
     restart: unless-stopped
     logging: *logging
     environment:
@@ -47,6 +62,11 @@ services:
   redis:
     image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     container_name: nexusbmc-redis
+    <<: *hardened
+    # Root entrypoint chowns /data, then runs as the redis user
+    cap_add: [CHOWN, SETGID, SETUID]
+    pids_limit: 64
+    mem_limit: 768m
     restart: unless-stopped
     logging: *logging
     command: >
@@ -79,6 +99,10 @@ services:
       target: runner
     image: nexusbmc-backend:latest
     container_name: nexusbmc-backend
+    <<: *hardened
+    # Runs as nestjs; ICMP ping uses unprivileged ping sockets, so no NET_RAW
+    pids_limit: 512
+    mem_limit: 1536m
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -93,7 +117,13 @@ services:
       CONSOLE_BROWSERS: ${CONSOLE_BROWSERS:-console-1,console-2,console-3,console-4}
       CONSOLE_PROXY_PORT: 4090
       CONSOLE_SESSION_MINUTES: ${CONSOLE_SESSION_MINUTES:-30}
-      DATABASE_URL: postgresql://${DB_USER:-nexusbmc}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-nexusbmc}
+      # The API connects as DB_APP_USER when it and DB_APP_PASSWORD are set (rows only, no DDL); the
+      # owner (DB_USER) runs the migrations and creates that role at start (IW-AUD-030). Use a hex
+      # password (openssl rand -hex 24): it goes into a URL.
+      DATABASE_URL: postgresql://${DB_APP_USER:-${DB_USER:-nexusbmc}}:${DB_APP_PASSWORD:-${DB_PASSWORD}}@postgres:5432/${DB_NAME:-nexusbmc}
+      MIGRATE_DATABASE_URL: postgresql://${DB_USER:-nexusbmc}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-nexusbmc}
+      DB_APP_USER: ${DB_APP_USER:-}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -175,6 +205,9 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
     image: nexusbmc-frontend:latest
     container_name: nexusbmc-frontend
+    <<: *hardened
+    pids_limit: 256
+    mem_limit: 768m
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -188,6 +221,11 @@ services:
   db-backup:
     image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     container_name: nexusbmc-db-backup
+    <<: *hardened
+    # Writes into ./backups, owned by the deploy user, and gives the dumps to that user
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    pids_limit: 64
+    mem_limit: 512m
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -215,6 +253,11 @@ services:
   certs:
     image: alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: nexusbmc-certs
+    <<: *hardened
+    # Writes the self-signed certificate into ./nginx/certs (owned by the deploy user)
+    cap_add: [DAC_OVERRIDE]
+    pids_limit: 32
+    mem_limit: 128m
     restart: "no"
     entrypoint: ["/bin/sh", "/certs-init.sh"]
     environment:
@@ -230,6 +273,11 @@ services:
   nginx:
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     container_name: nexusbmc-nginx
+    <<: *hardened
+    # Master runs as root and starts workers as nginx; ports below 1024 need no capability in a container
+    cap_add: [CHOWN, SETGID, SETUID]
+    pids_limit: 128
+    mem_limit: 512m
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -276,6 +324,10 @@ services:
   certbot:
     image: certbot/certbot:v3.0.1@sha256:4d8875e85a2af373262914e15c0a149e1985c5bbd05ac433fe4763f465020fcf
     container_name: nexusbmc-certbot
+    <<: *hardened
+    cap_add: [DAC_OVERRIDE]
+    pids_limit: 64
+    mem_limit: 256m
     profiles: ["letsencrypt"]
     restart: unless-stopped
     logging: *logging
@@ -304,6 +356,9 @@ services:
       context: ./console-browser
     image: ironwatch-console-browser:latest
     container_name: ironwatch-console-1
+    <<: *hardened
+    # Chromium runs as the browser user with --no-sandbox, so it needs no capabilities
+    pids_limit: 1024
     restart: unless-stopped
     logging: *logging
     environment:

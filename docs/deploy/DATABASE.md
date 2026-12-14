@@ -36,6 +36,25 @@ docker compose exec backend sh -c \
   && echo "database matches the schema"
 ```
 
+## Database roles (IW-AUD-030)
+
+`DB_USER` owns the tables: the backend runs the migrations as that role (`MIGRATE_DATABASE_URL`).
+With `DB_APP_USER` and `DB_APP_PASSWORD` in `.env`, the API itself connects as that second role,
+which can only read and write rows: a bug or injection in the API cannot change the schema, create
+functions or run programs on the database server. The backend creates the role at every start
+(idempotent) and grants it the tables, including tables later migrations add.
+
+To switch an existing server over, add both to `.env` and restart the backend:
+
+```bash
+echo "DB_APP_USER=ironwatch_app" >> .env
+echo "DB_APP_PASSWORD=$(openssl rand -hex 24)" >> .env
+docker compose up -d --no-deps backend
+docker compose logs backend | grep entrypoint      # ... Database role "ironwatch_app" for the API
+```
+
+To go back, remove the two lines and restart the backend; the role stays and does no harm.
+
 ## Backups
 
 The `db-backup` service writes `infrastructure/docker/backups/nexusbmc-YYYYMMDD-HHMMSS.dump`
@@ -60,8 +79,9 @@ restored BMC credentials and alert tokens cannot be decrypted.
 ### Who can read the dumps, and encryption (IW-AUD-028)
 
 A dump holds every stored BMC password (encrypted with `ENCRYPTION_KEY`, which sits in `.env` on the
-same server). The backup service therefore writes dumps readable by root only (`0600`, folder
-`0700`); older dumps are tightened at its next start. Read them with `sudo`.
+same server). The backup service therefore makes every dump private to the owner of the
+`backups/` folder (the deploy user, which copies and restores them): mode `0600`, folder `0700`, nobody
+else on the host can read them. Older dumps (world-readable, owned by root) are fixed at its next start.
 
 To encrypt the dumps, make an [age](https://age-encryption.org) key pair **on your own machine**, not on
 the server, and keep the private key with `ENCRYPTION_KEY` in the password manager:

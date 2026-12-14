@@ -5,7 +5,8 @@
 #
 # The dumps hold every BMC password (encrypted with ENCRYPTION_KEY, which sits in .env next to them),
 # so (IW-AUD-028):
-#  - files and the folder are readable by root only (umask 077, chmod 600/700);
+#  - files and the folder are private to the owner of the backup folder (on the VPS the deploy user,
+#    who copies and restores them; it has no sudo), mode 0600/0700, nobody else on the host reads them;
 #  - with BACKUP_AGE_RECIPIENT set (an age public key, "age1..."), each dump is encrypted with it and
 #    written as .dump.age. The private key never comes to the server: keep it off-site, decrypt with
 #    "age -d -i key.txt file.dump.age > file.dump" before a restore. If encryption is asked for and
@@ -20,9 +21,11 @@ HOST="${PGHOST:-postgres}"
 RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 export PGPASSWORD="$POSTGRES_PASSWORD"
 
-# Dumps written before this change were world-readable
+# The dumps belong to whoever owns the backup folder (the deploy user on the VPS), readable by nobody
+# else. Dumps written before this change were world-readable and owned by root.
+OWNER=$(stat -c '%u:%g' "$DIR")
 chmod 700 "$DIR" 2>/dev/null || true
-find "$DIR" -maxdepth 1 -type f -name 'nexusbmc-*' -exec chmod 600 {} + 2>/dev/null || true
+find "$DIR" -maxdepth 1 -type f -name 'nexusbmc-*' -exec chown "$OWNER" {} + -exec chmod 600 {} + 2>/dev/null || true
 
 if [ -n "$RECIPIENT" ]; then
   case "$RECIPIENT" in
@@ -54,6 +57,7 @@ backup() {
   fi
   if [ "$ok" -eq 0 ]; then
     chmod 600 "$tmp"
+    chown "$OWNER" "$tmp" 2>/dev/null || true
     mv "$tmp" "$out"
     echo "[backup] $(date '+%Y-%m-%dT%H:%M:%S') wrote $out ($(du -h "$out" | cut -f1))"
   else
