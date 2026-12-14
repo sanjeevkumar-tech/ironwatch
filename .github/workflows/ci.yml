@@ -111,7 +111,14 @@ jobs:
           JWT_SECRET: test-jwt-secret-for-ci
           JWT_REFRESH_SECRET: test-refresh-secret-for-ci
           ENCRYPTION_KEY: ${{ secrets.TEST_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
-        run: npm run test:ci
+        # Failing tests and coverage misses also go out as annotations, which can be read without
+        # signing in to GitHub (the full log cannot)
+        shell: bash
+        run: |
+          set -o pipefail
+          if npm run test:ci 2>&1 | tee /tmp/jest.log; then exit 0; fi
+          grep -E '●.+›|threshold|Test Suites:|Tests:|Cannot find|Error:' /tmp/jest.log | head -40 | sed 's/^/::error::/' || true
+          exit 1
 
       - name: Upload coverage
         uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
