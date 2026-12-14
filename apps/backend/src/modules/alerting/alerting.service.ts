@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger, BadRequestException, ForbiddenException } from '@nestjs/common';
 import {
   AlertCondition,
   AlertSeverity,
   AlertStatus,
   ChannelType,
   MetricType,
+  OrgRole,
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -174,7 +175,26 @@ export class AlertingService {
     return data;
   }
 
+  /**
+   * A rule may only name this organization's channels and servers (IW-AUD-048): an id from another
+   * organization would send its alerts nowhere, or tie the rule to a server that is not ours.
+   */
+  private async assertOwnTargets(orgId: string, dto: UpdateAlertRuleDto) {
+    const channels = dto.channels ?? dto.channelIds;
+    if (channels !== undefined) {
+      if (!Array.isArray(channels) || channels.some((c) => typeof c !== 'string')) throw new BadRequestException('channels must be a list of channel ids');
+      const unique = [...new Set(channels)];
+      const found = unique.length ? await this.prisma.alertChannel.count({ where: { id: { in: unique }, organizationId: orgId } }) : 0;
+      if (found !== unique.length) throw new BadRequestException('One of the channels does not exist in this organization');
+    }
+    if (dto.assetId) {
+      const asset = await this.prisma.asset.findFirst({ where: { id: dto.assetId, organizationId: orgId }, select: { id: true } });
+      if (!asset) throw new BadRequestException('The server does not exist in this organization');
+    }
+  }
+
   async createRule(orgId: string, dto: CreateAlertRuleDto, userId: string) {
+    await this.assertOwnTargets(orgId, dto);
     const data = this.ruleDataFromDto(dto);
     if (!data.condition) throw new BadRequestException('operator or condition is required');
 
@@ -220,8 +240,17 @@ export class AlertingService {
     return { ...this.serializeRule(rule), events: rule.events };
   }
 
-  async updateRule(id: string, orgId: string, dto: UpdateAlertRuleDto) {
+  /**
+   * Members change only the rules they made; switching off or retargeting someone else's rule (and so
+   * silencing their alerts) is for owners and admins (IW-AUD-048).
+   */
+  async updateRule(id: string, orgId: string, dto: UpdateAlertRuleDto, actor?: { sub: string; isSuperAdmin?: boolean; orgRole?: OrgRole }) {
     await this.getRule(id, orgId);
+    if (actor && !actor.isSuperAdmin && actor.orgRole !== OrgRole.OWNER && actor.orgRole !== OrgRole.ADMIN) {
+      const own = await this.prisma.alertRule.findFirst({ where: { id, organizationId: orgId, createdById: actor.sub }, select: { id: true } });
+      if (!own) throw new ForbiddenException('Only an owner or admin can change an alert rule someone else made');
+    }
+    await this.assertOwnTargets(orgId, dto);
     const rule = await this.prisma.alertRule.update({
       where: { id },
       data: this.ruleDataFromDto(dto),

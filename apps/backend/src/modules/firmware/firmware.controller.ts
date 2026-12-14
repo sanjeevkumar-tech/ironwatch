@@ -46,7 +46,8 @@ export class FirmwareController {
   @ApiOperation({ summary: 'List assets with their current firmware versions' })
   async listFirmwareAssets(@OrganizationId() orgId: string) {
     const assets = await this.firmwareService['prisma'].asset.findMany({
-      where: { organizationId: orgId },
+      // Only the servers in the user's scope (IW-AUD-065)
+      where: { AND: [{ organizationId: orgId }, await this.firmwareService.assetScope()] },
       select: { id: true, hostname: true, ipAddress: true, vendor: true, model: true, firmwareVersion: true, biosVersion: true },
       orderBy: { hostname: 'asc' },
     });

@@ -50,7 +50,16 @@ export default function ToolsPage() {
           </button>
         ))}
       </div>
-      {tab === 'jobs' ? <Jobs /> : superAdmin ? <Errors /> : <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">The error log covers the whole server, so only super administrators can read it.</p>}
+      {/* Both cover the whole server (every organization's servers and errors), so super administrators only (IW-AUD-064) */}
+      {!superAdmin ? (
+        <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">
+          {tab === 'jobs' ? 'The job queues' : 'The error log'} cover the whole server, so only super administrators can see them.
+        </p>
+      ) : tab === 'jobs' ? (
+        <Jobs />
+      ) : (
+        <Errors />
+      )}
     </div>
   );
 }

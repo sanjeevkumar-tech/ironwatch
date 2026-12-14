@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { createHash } from 'crypto';
@@ -7,6 +7,7 @@ import { FirmwareStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
+import { AccessService } from '../../common/access/access.service';
 import { FIRMWARE_EXTENSIONS, removeUploadFile } from '../../common/utils/upload-files';
 
 export interface UploadFirmwareMeta {
@@ -44,7 +45,13 @@ export class FirmwareService {
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
     @InjectQueue('firmware') private readonly firmwareQueue: Queue,
+    @Optional() private readonly access?: AccessService,
   ) {}
+
+  /** The servers the signed-in user may see (all of them when unrestricted). */
+  async assetScope(): Promise<Prisma.AssetWhereInput> {
+    return (await this.access?.assetWhere()) ?? {};
+  }
 
   serialize(u: UpdateRow) {
     return {
@@ -232,7 +239,7 @@ export class FirmwareService {
     const upper = status?.toUpperCase();
     const statusFilter = upper && (Object.values(FirmwareStatus) as string[]).includes(upper) ? (upper as FirmwareStatus) : undefined;
     const where: Prisma.FirmwareUpdateWhereInput = {
-      asset: { organizationId: orgId },
+      asset: { AND: [{ organizationId: orgId }, await this.assetScope()] },
       ...(statusFilter && { status: statusFilter }),
     };
 

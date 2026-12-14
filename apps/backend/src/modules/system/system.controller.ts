@@ -20,6 +20,10 @@ class ErrorQuery {
   @IsOptional() @IsString() @MaxLength(120) context?: string;
 }
 
+function platformOnly(user: JwtPayload) {
+  if (!user?.isSuperAdmin) throw new ForbiddenException('The job queues cover the whole server; only a super administrator can see or change them');
+}
+
 /** Tools: background jobs, error log and the security checklist. */
 @ApiTags('System')
 @ApiBearerAuth('JWT-auth')
@@ -39,20 +43,27 @@ export class SystemController {
     return this.health.status(orgId);
   }
 
+  /**
+   * The queues are server-wide: failed jobs name every organization's servers with their errors, and a
+   * retry or clear acts on all of them. Super administrators only (IW-AUD-064).
+   */
   @Get('jobs')
   @ApiOperation({ summary: 'Scheduled jobs and work queues' })
-  jobsOverview() {
+  jobsOverview(@CurrentUser() user: JwtPayload) {
+    platformOnly(user);
     return this.jobs.overview();
   }
 
   @Post('jobs/:queue/:id/retry')
   @HttpCode(HttpStatus.OK)
-  retry(@Param('queue') queue: string, @Param('id') id: string) {
+  retry(@Param('queue') queue: string, @Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    platformOnly(user);
     return this.jobs.retry(queue, id);
   }
 
   @Delete('jobs/:queue/failed')
-  clearFailed(@Param('queue') queue: string) {
+  clearFailed(@Param('queue') queue: string, @CurrentUser() user: JwtPayload) {
+    platformOnly(user);
     return this.jobs.clearFailed(queue);
   }
 

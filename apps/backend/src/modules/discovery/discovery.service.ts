@@ -10,6 +10,7 @@ import { Tracked } from '../../common/ops/ops-registry';
 import { agentForAddress, isPrivateAddress, privateBmcRequiresAgent } from '../../common/utils/network-policy';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { AccessService } from '../../common/access/access.service';
 
 const BMC_TYPES = new Set(['BMC', 'IDRAC', 'ILO', 'OPENBMC']);
 /** A scan that has not finished in this long is forgotten, so the block is scanned again */
@@ -68,6 +69,7 @@ export class DiscoveryService {
     @Optional() private readonly assets?: AssetsService,
     @Optional() private readonly tunnel?: AgentTunnelService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly access?: AccessService,
   ) {}
 
   async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string, subnetId?: string, actor?: DiscoveryActor) {
@@ -395,6 +397,8 @@ export class DiscoveryService {
   }
 
   async importResult(resultId: string, orgId: string) {
+    // Adding a server is organization-wide: not for users limited to some servers (IW-AUD-065)
+    await this.access?.assertUnrestricted();
     const result = await this.prisma.discoveryResult.findFirst({
       where: { id: resultId, job: { organizationId: orgId } },
     });
@@ -449,6 +453,7 @@ export class DiscoveryService {
    * no hardware read). Servers that already existed and were only linked are never touched.
    */
   async removeImports(jobId: string, orgId: string, userId: string) {
+    await this.access?.assertUnrestricted();
     await this.getJob(jobId, orgId);
     const results = await this.prisma.discoveryResult.findMany({ where: { jobId, importedAssetId: { not: null } }, select: { id: true, importedAssetId: true, processedAt: true } });
     let removed = 0;

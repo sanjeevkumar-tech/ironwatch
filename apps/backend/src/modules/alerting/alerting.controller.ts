@@ -77,8 +77,9 @@ export class AlertingController {
     @Param('id') id: string,
     @OrganizationId() orgId: string,
     @Body() dto: UpdateAlertRuleDto,
+    @CurrentUser() user: JwtPayload,
   ) {
-    return this.alertingService.updateRule(id, orgId, dto);
+    return this.alertingService.updateRule(id, orgId, dto, user);
   }
 
   @Delete('rules/:id')
@@ -100,6 +101,8 @@ export class AlertingController {
     return this.alertingService.getEvents(orgId, query, { status: query.status, severity: query.severity });
   }
 
+  // Who acknowledged or resolved an alert is in the audit log (IW-AUD-048)
+  @Audited({ action: 'ALERT_ACKNOWLEDGE', resource: 'alert-event', idParam: 'id' })
   @Post('events/:id/acknowledge')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Acknowledge an alert event' })
@@ -107,6 +110,7 @@ export class AlertingController {
     return this.alertingService.acknowledgeEvent(id, user.sub, orgId);
   }
 
+  @Audited({ action: 'ALERT_RESOLVE', resource: 'alert-event', idParam: 'id' })
   @Post('events/:id/resolve')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Resolve an alert event' })

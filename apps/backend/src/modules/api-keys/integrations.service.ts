@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrgRole, Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -133,6 +133,13 @@ export class IntegrationsService {
     return { serverId: a.id, customerId: customer.id, customerName: customer.name, serviceId, serviceNumber: service?.number ?? null };
   }
 
+  /** Switching servers off is a power action: the provision scope alone does not allow it (IW-AUD-066). */
+  private assertMayPowerOff(key: AuthenticatedKey, powerOff?: boolean) {
+    if (powerOff && !key.scopes.includes('power')) {
+      throw new ForbiddenException('powerOff needs an API key with the power scope');
+    }
+  }
+
   private async powerOff(key: AuthenticatedKey, ids: string[]) {
     const out: string[] = [];
     for (const id of ids) {
@@ -148,6 +155,7 @@ export class IntegrationsService {
 
   /** Suspends the server's service (all its servers), or the server alone when it has no service. */
   async suspend(key: AuthenticatedKey, id: string, dto: { reason?: string; powerOff?: boolean }, ip?: string) {
+    this.assertMayPowerOff(key, dto.powerOff);
     const a = await this.server(key, id, 'manage');
     if (!a.customerId) throw new BadRequestException('The server is not assigned to a customer');
     const reason = dto.reason?.trim().slice(0, 200) || 'Suspended by billing';
@@ -176,7 +184,10 @@ export class IntegrationsService {
 
   /** Ends the server's service (its servers are taken back), or takes back this server when it has no service. */
   async terminate(key: AuthenticatedKey, id: string, dto: { powerOff?: boolean }, ip?: string) {
+    this.assertMayPowerOff(key, dto.powerOff);
     const a = await this.server(key, id, 'manage');
+    // Billing ends a customer's service: a server that serves no customer is not billing's to end
+    if (!a.customerId) throw new BadRequestException('The server is not assigned to a customer');
     let ids = [id];
     if (a.serviceId && a.service?.status !== 'TERMINATED') {
       const before = await this.prisma.asset.findMany({ where: { serviceId: a.serviceId }, select: { id: true } });

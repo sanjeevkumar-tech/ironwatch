@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { bmcHostOf } from '../../common/utils/bmc-host';
 import axios, { AxiosInstance } from 'axios';
@@ -9,6 +9,7 @@ import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { RedfishService } from '../redfish/redfish.service';
+import { AccessService } from '../../common/access/access.service';
 
 const NO_REDFISH_NOTE = 'Tracked in Webyne IronWatch only: asset has no Redfish credentials, so the BMC was not told to attach the image';
 
@@ -31,6 +32,7 @@ export class VirtualMediaService {
     private readonly credentialsService: CredentialsService,
     private readonly configService: ConfigService,
     private readonly redfish: RedfishService,
+    @Optional() private readonly access?: AccessService,
   ) {}
 
   async uploadMedia(orgId: string, file: Express.Multer.File, name: string, userId: string) {
@@ -164,6 +166,9 @@ export class VirtualMediaService {
       where: { id: mountId, media: { organizationId: orgId } },
     });
     if (!mount) throw new NotFoundException('Mount not found');
+    // Ejecting media changes the server: the same permission and scope as mounting it (IW-AUD-065)
+    const asset = await this.assetsService.findOne(mount.assetId, orgId);
+    await this.access?.assertCan(asset, 'manage');
     if (mount.status !== 'MOUNTED' && mount.status !== 'ERROR' && mount.status !== 'MOUNTING') {
       throw new BadRequestException('Media is not currently mounted');
     }
@@ -200,6 +205,8 @@ export class VirtualMediaService {
     const where: Prisma.VirtualMediaMountWhereInput = {
       status: { in: ['MOUNTED', 'MOUNTING', 'ERROR'] },
       media: { organizationId: orgId },
+      // Only mounts on servers in the user's scope (IW-AUD-065)
+      asset: (await this.access?.assetWhere()) ?? {},
     };
     const mounts = await this.prisma.virtualMediaMount.findMany({
       where,

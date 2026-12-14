@@ -171,7 +171,8 @@ export class VmwareService {
 
   async listHosts(orgId: string) {
     const assets = await this.prisma.asset.findMany({
-      where: { organizationId: orgId, OR: [{ assetType: 'VMWARE_HOST' }, { vmwareHostData: { isNot: null } }] },
+      // Only the hosts in the user's scope (IW-AUD-065)
+      where: { AND: [{ organizationId: orgId, OR: [{ assetType: 'VMWARE_HOST' }, { vmwareHostData: { isNot: null } }] }, await this.access.assetWhere()] },
       include: { vmwareHostData: { include: { vms: { select: { id: true } } } } },
       orderBy: { createdAt: 'asc' },
     });
