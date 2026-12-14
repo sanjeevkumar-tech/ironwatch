@@ -181,7 +181,7 @@ export default function FirmwarePage() {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept=".bin,.exe,.zip,.pkg,.tar,.gz"
+                    accept=".bin,.img,.ima,.rom,.fd,.cap,.efi,.hpm,.fw,.fwpkg,.flash,.signed,.pldm,.uxz,.upd,.d9,.exe,.pkg,.zip,.tar,.tgz,.gz"
                     onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                     className="hidden"
                   />

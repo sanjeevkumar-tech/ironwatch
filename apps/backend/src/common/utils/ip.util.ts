@@ -50,3 +50,37 @@ export function extractIpv4(text: string): string | null {
   }
   return null;
 }
+
+const UNIQUE_LOCAL_V4: Array<[string, number]> = [
+  ['10.0.0.0', 8],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+];
+
+/** The same peers Express trusts ("trust proxy": loopback, uniquelocal): our own nginx in the Docker network. */
+export function isTrustedProxy(ip: string | null | undefined): boolean {
+  const n = normalizeIp(ip);
+  if (!n) return false;
+  if (isLoopback(n)) return true;
+  if (isIP(n) === 4) {
+    const v = v4ToInt(n);
+    return UNIQUE_LOCAL_V4.some(([net, bits]) => {
+      const mask = (0xffffffff << (32 - bits)) >>> 0;
+      return ((v & mask) >>> 0) === ((v4ToInt(net) & mask) >>> 0);
+    });
+  }
+  return /^f[cd]/i.test(n);
+}
+
+/**
+ * Client address of a raw HTTP request (WebSocket upgrades, which skip Express): X-Forwarded-For
+ * counts only when the connection comes from a trusted proxy, and then its last entry, the one that
+ * proxy wrote.
+ */
+export function clientIpOf(req: { socket: { remoteAddress?: string }; headers: Record<string, string | string[] | undefined> }): string | null {
+  const peer = normalizeIp(req.socket.remoteAddress);
+  if (!isTrustedProxy(peer)) return peer;
+  const header = req.headers['x-forwarded-for'];
+  const forwarded = (Array.isArray(header) ? header.join(',') : header ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return normalizeIp(forwarded[forwarded.length - 1]) ?? peer;
+}

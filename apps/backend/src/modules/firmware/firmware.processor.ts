@@ -3,7 +3,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import type { Job } from 'bullmq';
 import axios, { AxiosInstance } from 'axios';
-import { basename } from 'path';
+import { signedUploadPath } from '../../common/utils/upload-files';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedfishService } from '../redfish/redfish.service';
 import { FirmwareService } from './firmware.service';
@@ -59,7 +59,7 @@ export class FirmwareProcessor extends WorkerHost {
 
       const port = this.configService.get<number>('app.port', 4000);
       const publicBase = process.env.BACKEND_PUBLIC_URL || `http://${this.localAddress()}:${port}`;
-      const imageUri = `${publicBase}/uploads/firmware/${basename(update.filePath)}`;
+      const imageUri = `${publicBase}${signedUploadPath('firmware', update.filePath)}`;
 
       const target = String(simpleUpdate.target).replace(/^\/redfish\/v1/, '');
       const resp = await client.post(target, { ImageURI: imageUri, TransferProtocol: 'HTTP' });

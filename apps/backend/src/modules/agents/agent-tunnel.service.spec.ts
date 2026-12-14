@@ -63,6 +63,7 @@ describe('AgentTunnelService', () => {
   let wsUrl: string;
   let tunnel: AgentTunnelService;
   const audit = { log: jest.fn(async () => undefined) };
+  const security = { isBlocked: jest.fn((_ip?: string) => false) };
   const prisma = {
     agent: {
       findUnique: jest.fn(async ({ where }: { where: { tokenHash: string } }) =>
@@ -81,7 +82,7 @@ describe('AgentTunnelService', () => {
     server = http.createServer();
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     wsUrl = `ws://127.0.0.1:${(server.address() as AddressInfo).port}${AGENT_WS_PATH}`;
-    tunnel = new AgentTunnelService({ httpAdapter: { getHttpServer: () => server } } as never, prisma as never, audit as never);
+    tunnel = new AgentTunnelService({ httpAdapter: { getHttpServer: () => server } } as never, prisma as never, audit as never, security as never);
     tunnel.onModuleInit();
   });
 
@@ -96,6 +97,37 @@ describe('AgentTunnelService', () => {
     const agent = runFakeAgent(wsUrl, 'iwa_wrong');
     await expect(agent.welcomed).rejects.toThrow('closed 4401');
     expect(tunnel.isOnline('agent1')).toBe(false);
+  });
+
+  it('audits a bad token from one address once, not once per attempt (IW-AUD-018)', async () => {
+    audit.log.mockClear();
+    (tunnel as unknown as { rejectAudited: Map<string, number> }).rejectAudited.clear(); // per-address dedupe window
+    for (let i = 0; i < 4; i++) {
+      await expect(runFakeAgent(wsUrl, `iwa_wrong-${i}`).welcomed).rejects.toThrow('closed 4401');
+    }
+    const rejected = (audit.log.mock.calls as unknown as Array<[{ action: string }]>).filter(([e]) => e.action === 'AGENT_REJECTED');
+    expect(rejected).toHaveLength(1);
+  });
+
+  it('looks up only the first hello of a connection (IW-AUD-018)', async () => {
+    prisma.agent.findUnique.mockClear();
+    const ws = new WebSocket(wsUrl);
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+    await new Promise((r) => ws.on('open', r));
+    for (let i = 0; i < 20; i++) ws.send(JSON.stringify({ t: 'hello', token: `iwa_spam-${i}` }));
+    expect(await closed).toBe(4401);
+    expect(prisma.agent.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the upgrade from a blocked address (IW-AUD-018)', async () => {
+    security.isBlocked.mockReturnValueOnce(true);
+    const ws = new WebSocket(wsUrl);
+    const status = await new Promise<number | string>((resolve) => {
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on('error', (e) => resolve(e.message));
+    });
+    expect(status).toBe(403);
+    expect(security.isBlocked).toHaveBeenCalledWith('127.0.0.1');
   });
 
   it('relays TCP through a connected agent and probes from inside the DC', async () => {
@@ -138,6 +170,7 @@ describe('AgentTunnelService', () => {
 
   it('audits rejected, connected and disconnected agents', async () => {
     audit.log.mockClear();
+    (tunnel as unknown as { rejectAudited: Map<string, number> }).rejectAudited.clear(); // per-address dedupe window
     const bad = runFakeAgent(wsUrl, 'iwa_nope');
     await expect(bad.welcomed).rejects.toThrow();
     const agent = runFakeAgent(wsUrl);

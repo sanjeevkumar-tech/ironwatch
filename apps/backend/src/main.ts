@@ -7,7 +7,6 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { join } from 'path';
 
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
@@ -15,6 +14,7 @@ import { CapturingLogger } from './common/ops/ops-registry';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { SecurityService } from './modules/security/security.service';
+import { UploadsService } from './modules/upload-links/uploads.service';
 import { apiNoStore } from './common/utils/no-store';
 import { assertProductionSecrets } from './main.secrets';
 
@@ -74,10 +74,8 @@ async function bootstrap() {
   // API prefix
   app.setGlobalPrefix(apiPrefix);
 
-  // Static files for uploads
-  app.useStaticAssets(join(process.cwd(), 'uploads'), {
-    prefix: '/uploads',
-  });
+  // Firmware and virtual-media images for BMCs: signed links, only while in use (IW-AUD-025)
+  app.use('/uploads', app.get(UploadsService).middleware());
 
   // Global pipes
   app.useGlobalPipes(

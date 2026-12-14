@@ -12,13 +12,17 @@ import { createHash } from 'crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { PrismaService } from '../../prisma/prisma.service';
 import { probePort } from '../../common/utils/network.util';
-import { normalizeIp } from '../../common/utils/ip.util';
+import { clientIpOf } from '../../common/utils/ip.util';
 import { resolveDirectBmc } from '../../common/utils/network-policy';
 import { AuditService } from '../audit/audit.service';
+import { SecurityService } from '../security/security.service';
 import { AgentChannel, ControlMessage, parseDataFrame } from './agent-channel';
 
 export const AGENT_WS_PATH = '/agent/ws';
 const HELLO_TIMEOUT_MS = 5000;
+/** A rejected token from one address is audited at most once in this window (IW-AUD-018). */
+const REJECT_AUDIT_WINDOW_MS = 15 * 60_000;
+const REJECT_AUDIT_MAX_IPS = 1000;
 const OPEN_TIMEOUT_MS = 10_000;
 /** WebSocket ping every 30 s; an agent that misses one is treated as gone (half-open TCP). */
 const HEARTBEAT_MS = 30_000;
@@ -65,11 +69,13 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 16 * 1024 * 1024 });
   private readonly agents = new Map<string, Connected>();
   private heartbeat?: NodeJS.Timeout;
+  private readonly rejectAudited = new Map<string, number>();
 
   constructor(
     private readonly adapterHost: HttpAdapterHost,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly security: SecurityService,
   ) {}
 
   onModuleInit() {
@@ -81,7 +87,14 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname !== AGENT_WS_PATH) return;
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, req));
+      // Upgrades skip the Express middleware, so the IP blocklist is checked here (IW-AUD-018)
+      const remoteIp = clientIpOf(req) ?? undefined;
+      if (this.security.isBlocked(remoteIp)) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, remoteIp));
     });
     this.heartbeat = setInterval(() => void this.tick(), HEARTBEAT_MS);
     this.heartbeat.unref?.();
@@ -143,14 +156,17 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
 
   // ── Connections from agents ────────────────────────────────────────────────
 
-  private accept(ws: WebSocket, req: IncomingMessage) {
-    const remoteIp = normalizeIp(req.socket.remoteAddress) ?? undefined;
+  private accept(ws: WebSocket, remoteIp?: string) {
     let conn: Connected | null = null;
+    let helloSent = false;
     const helloTimer = setTimeout(() => ws.close(4401, 'no hello'), HELLO_TIMEOUT_MS);
 
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (!conn) {
         if (isBinary) return ws.close(4400, 'expected hello');
+        // One hello per connection: more messages before the answer are dropped, not looked up
+        if (helloSent) return;
+        helloSent = true;
         void this.handleHello(ws, data.toString('utf8'), remoteIp).then((c) => {
           clearTimeout(helloTimer);
           if (c) conn = c;
@@ -208,6 +224,20 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     ws.on('error', () => undefined);
   }
 
+  /** True the first time in REJECT_AUDIT_WINDOW_MS that this address sends a bad token. */
+  private firstRejection(ip?: string): boolean {
+    const key = ip ?? 'unknown';
+    const now = Date.now();
+    const last = this.rejectAudited.get(key);
+    if (last !== undefined && now - last < REJECT_AUDIT_WINDOW_MS) return false;
+    if (this.rejectAudited.size >= REJECT_AUDIT_MAX_IPS) {
+      for (const [k, t] of this.rejectAudited) if (now - t >= REJECT_AUDIT_WINDOW_MS) this.rejectAudited.delete(k);
+      if (this.rejectAudited.size >= REJECT_AUDIT_MAX_IPS) this.rejectAudited.clear();
+    }
+    this.rejectAudited.set(key, now);
+    return true;
+  }
+
   private async handleHello(ws: WebSocket, raw: string, remoteIp?: string): Promise<Connected | null> {
     let hello: Extract<ControlMessage, { t: 'hello' }>;
     try {
@@ -219,14 +249,16 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     }
     const agent = await this.prisma.agent.findUnique({ where: { tokenHash: hashAgentToken(hello.token) } });
     if (!agent) {
-      this.logger.warn(`Rejected DC agent from ${remoteIp ?? 'unknown address'}: unknown token`);
-      void this.audit.log({
-        action: 'AGENT_REJECTED',
-        resource: 'dc-agent',
-        ipAddress: remoteIp,
-        status: 'failure',
-        metadata: { reason: 'unknown or revoked token', hostname: hello.hostname?.slice(0, 120), version: hello.version?.slice(0, 40) },
-      });
+      if (this.firstRejection(remoteIp)) {
+        this.logger.warn(`Rejected DC agent from ${remoteIp ?? 'unknown address'}: unknown token`);
+        void this.audit.log({
+          action: 'AGENT_REJECTED',
+          resource: 'dc-agent',
+          ipAddress: remoteIp,
+          status: 'failure',
+          metadata: { reason: 'unknown or revoked token', hostname: hello.hostname?.slice(0, 120), version: hello.version?.slice(0, 40) },
+        });
+      }
       ws.close(4401, 'unknown agent token');
       return null;
     }

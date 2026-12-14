@@ -147,7 +147,7 @@ export default function VirtualMediaPage() {
           <input
             ref={fileRef}
             type="file"
-            accept=".iso,.img,.bin,.vhd,.vmdk"
+            accept=".iso,.img,.vmdk"
             className="hidden"
             onChange={handleUpload}
           />
@@ -163,7 +163,7 @@ export default function VirtualMediaPage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {['.iso', '.img', '.bin', '.vhd', '.vmdk'].map((ext) => (
+        {['.iso', '.img', '.vmdk'].map((ext) => (
           <span key={ext} className="rounded-full border border-border px-3 py-0.5 text-xs text-muted-foreground">
             {ext}
           </span>

@@ -59,6 +59,7 @@ import { ServicesModule } from './modules/services/services.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { SensorsModule } from './modules/sensors/sensors.module';
 import { SystemModule } from './modules/system/system.module';
+import { UploadsModule } from './modules/upload-links/uploads.module';
 import { SwitchesModule } from './modules/switches/switches.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
@@ -142,6 +143,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     CatalogModule,
     SensorsModule,
     SystemModule,
+    UploadsModule,
     SwitchesModule,
     AgentsModule,
     BmcConsoleModule,

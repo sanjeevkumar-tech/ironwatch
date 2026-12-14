@@ -7,6 +7,7 @@ import { FirmwareStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
+import { FIRMWARE_EXTENSIONS, removeUploadFile } from '../../common/utils/upload-files';
 
 export interface UploadFirmwareMeta {
   component?: string;
@@ -15,6 +16,8 @@ export interface UploadFirmwareMeta {
 
 const STARTABLE: FirmwareStatus[] = ['PENDING', 'SCHEDULED'];
 const CANCELLABLE: FirmwareStatus[] = ['PENDING', 'SCHEDULED', 'RUNNING', 'UPLOADING', 'VALIDATING'];
+/** Updates that are over and will never read their file again (COMPLETED keeps it for a rollback). */
+const FINISHED_WITHOUT_FILE: FirmwareStatus[] = ['CANCELLED', 'FAILED'];
 
 function sha256File(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -71,8 +74,11 @@ export class FirmwareService {
     userId: string,
     meta: UploadFirmwareMeta = {},
   ) {
-    if (!file?.path) throw new BadRequestException('No firmware file received');
-    const asset = await this.assetsService.findOne(assetId, orgId);
+    if (!file?.path) throw new BadRequestException(`No firmware file received (allowed: ${FIRMWARE_EXTENSIONS.join(', ')})`);
+    const asset = await this.assetsService.findOne(assetId, orgId).catch(async (err: unknown) => {
+      await removeUploadFile('firmware', file.path);
+      throw err;
+    });
 
     const component = (meta.component ?? 'bmc').toLowerCase();
     const currentVersion = component === 'bios' ? asset.biosVersion : asset.firmwareVersion;
@@ -188,6 +194,7 @@ export class FirmwareService {
       data: { status: 'CANCELLED', completedAt: new Date() },
       include: { asset: { select: { id: true, hostname: true } } },
     });
+    await this.releaseFile(row.filePath);
     return this.serialize(row);
   }
 
@@ -259,9 +266,18 @@ export class FirmwareService {
   }
 
   async markFailed(id: string, error: string) {
-    return this.prisma.firmwareUpdate.update({
+    const row = await this.prisma.firmwareUpdate.update({
       where: { id },
       data: { status: 'FAILED', completedAt: new Date(), errorMessage: error.slice(0, 1000) },
     });
+    await this.releaseFile(row.filePath);
+    return row;
+  }
+
+  /** Deletes a firmware file once no update still needs it: none pending, running, or completed (rollback). */
+  private async releaseFile(filePath: string | null) {
+    if (!filePath) return;
+    const users = await this.prisma.firmwareUpdate.count({ where: { filePath, status: { notIn: FINISHED_WITHOUT_FILE } } });
+    if (users === 0) await removeUploadFile('firmware', filePath);
   }
 }

@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { ConfigService } from '@nestjs/config';
 import { bmcHostOf } from '../../common/utils/bmc-host';
 import axios, { AxiosInstance } from 'axios';
-import { basename } from 'path';
+import { VIRTUAL_MEDIA_EXTENSIONS, removeUploadFile, signedUploadPath } from '../../common/utils/upload-files';
 import { MountStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
@@ -34,7 +34,7 @@ export class VirtualMediaService {
   ) {}
 
   async uploadMedia(orgId: string, file: Express.Multer.File, name: string, userId: string) {
-    if (!file?.path) throw new BadRequestException('No file received (allowed: .iso, .img, .vmdk)');
+    if (!file?.path) throw new BadRequestException(`No file received (allowed: ${VIRTUAL_MEDIA_EXTENSIONS.join(', ')})`);
     const ext = file.originalname.split('.').pop()?.toLowerCase();
     const media = await this.prisma.virtualMediaLibrary.create({
       data: {
@@ -72,7 +72,7 @@ export class VirtualMediaService {
   private publicImageUrl(filePath: string): string {
     const port = this.configService.get<number>('app.port', 4000);
     const base = process.env.BACKEND_PUBLIC_URL || `http://${process.env.BACKEND_HOST || 'localhost'}:${port}`;
-    return `${base}/uploads/virtual-media/${basename(filePath)}`;
+    return `${base}${signedUploadPath('virtual-media', filePath)}`;
   }
 
   /**
@@ -224,6 +224,7 @@ export class VirtualMediaService {
     }
 
     await this.prisma.virtualMediaLibrary.delete({ where: { id: mediaId } });
+    await removeUploadFile('virtual-media', media.filePath);
     return { message: 'Virtual media deleted' };
   }
 }
