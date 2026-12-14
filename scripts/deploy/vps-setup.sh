@@ -30,6 +30,8 @@ systemctl enable --now docker containerd
 # ---- Firewall: SSH, HTTP (Let's Encrypt + redirect), HTTPS only ----
 # PostgreSQL, Redis and the backend port are bound to 127.0.0.1 in docker-compose.yml,
 # so they are not reachable from outside even though Docker manages its own iptables rules.
+# The nginx container ports (HTTP_PORT, HTTPS_PORT, BMC_CONSOLE_PORT) ARE published on all addresses and
+# Docker lets them past ufw. With a host nginx in front, set BMC_CONSOLE_BIND=127.0.0.1 in .env (IW-AUD-034).
 SSH_PORT=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
 ufw default deny incoming
 ufw default allow outgoing

@@ -67,7 +67,7 @@ ufw enable
 ufw status verbose
 ```
 
-Note: ports published by Docker (8080, 9443) are not controlled by ufw. Those two are closed in IronWatch's own configuration instead (development task), because IronWatch is used on 8443 only.
+Note: ports that Docker publishes are not controlled by ufw: Docker writes its own iptables rules ahead of ufw. The IronWatch nginx container publishes 8080 (`HTTP_PORT`), 8443 (`HTTPS_PORT`) and 9443 (`BMC_CONSOLE_PORT`) on all addresses unless told otherwise, so they answer from the internet even though ufw does not list them. When the host nginx fronts the BMC consoles on their own name (`console.ironwatch.webyne.com` -> `127.0.0.1:9443`), set `BMC_CONSOLE_BIND=127.0.0.1` in `.env` and run `docker compose up -d nginx`: 9443 is then reachable only from the server itself. Check from outside with `curl -sk -m 5 https://<server-ip>:9443/` (it should time out or be refused). 8080 and 8443 are still published on all addresses: before binding them to 127.0.0.1 too, make sure no DC agent or client uses `<server-ip>:8443` directly.
 
 ## 6. Keep the system updated
 

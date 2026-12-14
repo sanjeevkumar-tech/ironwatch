@@ -1,4 +1,4 @@
-import { BadGatewayException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { bmcHostOf } from '../../common/utils/bmc-host';
 import { randomUUID } from 'crypto';
 import type { Duplex } from 'stream';
@@ -32,6 +32,12 @@ export interface KvmSession {
 }
 
 const SESSION_TTL_MINUTES = 60;
+/**
+ * VNC display ports (:0 to :99). A KVM session relays raw bytes, so it only goes to these ports and
+ * only to a server that greets as VNC: never to SSH, a web server or any other service (IW-AUD-015).
+ */
+export const VNC_PORT_MIN = 5900;
+export const VNC_PORT_MAX = 5999;
 
 @Injectable()
 export class KvmService {
@@ -60,7 +66,10 @@ export class KvmService {
     const host = bmcHostOf(asset); // tolerate stray spaces in saved addresses
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured for KVM');
 
-    const port = options.port && options.port > 0 && options.port < 65536 ? Math.floor(options.port) : 5900;
+    const port = options.port ?? VNC_PORT_MIN;
+    if (!Number.isInteger(port) || port < VNC_PORT_MIN || port > VNC_PORT_MAX) {
+      throw new BadRequestException(`The KVM console connects only to VNC ports ${VNC_PORT_MIN}-${VNC_PORT_MAX}`);
+    }
 
     // Fail fast with a readable reason instead of letting the browser's VNC client time out
     const agentId = asset.agentId ?? null;
@@ -81,7 +90,9 @@ export class KvmService {
       );
     }
     // The port is open, but some BMCs (Supermicro) run their own encrypted console there, not VNC
-    if (port === 5900 && !(await this.speaksVnc(agentId, host, port))) {
+    // ...and any other port must greet as VNC too, or nothing is relayed to it
+    if (!(await this.speaksVnc(agentId, host, port))) {
+      if (port !== 5900) throw new BadGatewayException(`${host}:${port} does not answer as a VNC server, so IronWatch does not connect the console to it.`);
       // Remember it at once, so the KVM tab stops offering the VNC console for this server
       this.vncChecks.set(assetId, { at: Date.now(), result: { vnc: false, web: true, checked: true } });
       throw new BadGatewayException(`${host}:${port} is the BMC's own encrypted console, not VNC (Supermicro and some others). Open the Console on the server's page instead: it uses the BMC's own viewer.`);

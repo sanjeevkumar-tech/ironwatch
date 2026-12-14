@@ -28,6 +28,7 @@ those needs `docker compose build frontend`.
 |---|---|---|
 | `COMPOSE_PROFILES` | `letsencrypt` | Starts the certbot service. Empty = keep the self-signed certificate. |
 | `HSTS_MAX_AGE` | `0` | Set `31536000` once every name browsers reach (app and BMC console) has a trusted certificate; see [DOMAIN.md](DOMAIN.md) section 5. |
+| `BMC_CONSOLE_BIND` | `0.0.0.0` | Address the nginx container publishes the BMC console port on. `127.0.0.1` when a console name in front (host nginx) reaches it locally; Docker publishes past ufw, so `0.0.0.0` makes 9443 public. |
 | `BMC_CONSOLE_PUBLIC_URL` | empty | Public address of the BMC web console listener when it has its own name (`https://console.ironwatch.webyne.com`). Empty = `<request host>:BMC_CONSOLE_PORT` (9443). |
 | `TLS_COMMON_NAME`, `TLS_SAN` | from `DOMAIN` | Names in the temporary self-signed certificate. |
 | `LETSENCRYPT_STAGING` | empty | `1` to test against the Let's Encrypt staging CA (no rate limits, untrusted cert). |

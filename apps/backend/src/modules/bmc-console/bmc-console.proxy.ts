@@ -8,11 +8,29 @@ import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { BmcConsoleService, ConsoleSession } from './bmc-console.service';
 import { redactUrl } from '../../common/utils/redact-url';
 
-export const CONSOLE_COOKIE = '__iw_console';
+/** __Host-: the browser keeps it to this exact host, Secure, Path=/ (no Domain to stretch it to others). */
+export const CONSOLE_COOKIE = '__Host-iw_console';
 const START_PATH = '/__ironwatch/start';
 const END_PATH = '/__ironwatch/end';
 /** IronWatch's own cookies: never forwarded to a BMC, never overwritten by one. */
-const PROTECTED_COOKIES = new Set([CONSOLE_COOKIE, 'access_token', 'refresh_token']);
+const PROTECTED_COOKIES = new Set([CONSOLE_COOKIE, '__iw_console', 'access_token', 'refresh_token']);
+/**
+ * Every BMC console shares this one origin (IW-AUD-016). Before a console starts, after it ends and
+ * when its session is gone, the browser drops what earlier BMC pages left there: storage, service
+ * workers and cache. Not "cookies": that would also sign the person out of IronWatch.
+ */
+const CLEAR_SITE_DATA = '"cache", "storage"';
+
+/** Set-Cookie headers that expire the cookies an earlier BMC left on the console origin. */
+export function expireBmcCookies(header: string | undefined): string[] {
+  const names = new Set(
+    (header ?? '')
+      .split(';')
+      .map((c) => c.trim().split('=')[0])
+      .filter((n) => n && !PROTECTED_COOKIES.has(n) && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(n)),
+  );
+  return [...names].map((n) => `${n}=; Path=/; Max-Age=0; Secure`);
+}
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
@@ -27,6 +45,12 @@ const HOP_BY_HOP = new Set([
   'x-forwarded-host',
   'x-real-ip',
 ]);
+
+/**
+ * Response headers a BMC page may not send to the browser: Clear-Site-Data could wipe the IronWatch
+ * sign-in on the same host, and a wider service-worker scope would let it outlive its console.
+ */
+const BMC_MAY_NOT_SET = new Set(['clear-site-data', 'service-worker-allowed']);
 
 const cookieValue = (header: string | undefined, name: string) =>
   header
@@ -73,7 +97,7 @@ export function bmcRequestHeaders(headers: http.IncomingHttpHeaders, bmcHost: st
 export function browserResponseHeaders(headers: http.IncomingHttpHeaders, bmcHost: string): http.OutgoingHttpHeaders {
   const out: http.OutgoingHttpHeaders = {};
   for (const [k, v] of Object.entries(headers)) {
-    if (v === undefined || HOP_BY_HOP.has(k)) continue;
+    if (v === undefined || HOP_BY_HOP.has(k) || BMC_MAY_NOT_SET.has(k)) continue;
     out[k] = v;
   }
   if (typeof headers.location === 'string') {
@@ -135,7 +159,8 @@ export class BmcConsoleProxy implements OnModuleInit, OnModuleDestroy {
         return res.end(page('Console link expired', 'This link works once and only for a minute. Open the BMC web console again from IronWatch.'));
       }
       res.writeHead(302, {
-        'set-cookie': `${CONSOLE_COOKIE}=${s.id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${8 * 3600}`,
+        'set-cookie': [...expireBmcCookies(req.headers.cookie), `${CONSOLE_COOKIE}=${s.id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${8 * 3600}`],
+        'clear-site-data': CLEAR_SITE_DATA,
         location: '/',
         'cache-control': 'no-store',
       });
@@ -145,12 +170,21 @@ export class BmcConsoleProxy implements OnModuleInit, OnModuleDestroy {
     const s = this.session(req);
     if (url.pathname === END_PATH) {
       if (s) this.consoles.close(s.id, 'closed by user');
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': `${CONSOLE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure` });
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'set-cookie': [...expireBmcCookies(req.headers.cookie), `${CONSOLE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure`],
+        'clear-site-data': CLEAR_SITE_DATA,
+      });
       return res.end(page('Console closed', 'You can close this tab.'));
     }
     if (!s) {
-      res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
+      res.writeHead(401, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': expireBmcCookies(req.headers.cookie), 'clear-site-data': CLEAR_SITE_DATA });
       return res.end(page('No console session', 'This console session has ended or was never opened. Open the BMC web console again from the server page in IronWatch.'));
+    }
+    // No BMC page may install a service worker here: it would stay on the shared origin after the console ends
+    if (req.headers['service-worker'] === 'script') {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('Service workers are not allowed in the IronWatch console');
     }
 
     const upstream = https.request(

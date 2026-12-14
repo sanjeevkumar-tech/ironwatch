@@ -257,8 +257,9 @@ services:
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
-      # BMC web consoles (iLO / iDRAC UI through IronWatch)
-      - "${BMC_CONSOLE_PORT:-9443}:9443"
+      # BMC web consoles (iLO / iDRAC UI through IronWatch). Docker publishes past ufw, so with a console
+      # name in front (host nginx -> 127.0.0.1:9443) set BMC_CONSOLE_BIND=127.0.0.1 (IW-AUD-034)
+      - "${BMC_CONSOLE_BIND:-0.0.0.0}:${BMC_CONSOLE_PORT:-9443}:9443"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null && nginx -t -q"]
       interval: 30s

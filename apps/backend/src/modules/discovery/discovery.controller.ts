@@ -40,7 +40,7 @@ export class DiscoveryController {
     @Body() dto: CreateDiscoveryJobDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.discoveryService.createJob(orgId, dto, user.sub);
+    return this.discoveryService.createJob(orgId, dto, user.sub, undefined, user);
   }
 
   @Post('subnets/:id/scan')

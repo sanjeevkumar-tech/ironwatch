@@ -118,9 +118,13 @@ relayed through the server's DC agent. Details:
 
 - Sessions end after 30 minutes without activity or 8 hours in total, or when closed.
 - IronWatch's own login cookies are never forwarded to a BMC, and a BMC cannot overwrite them.
-- The BMC pages run on their own origin (port 9443), separate from the IronWatch UI.
+- The BMC pages run on their own origin (port 9443, or their own name such as `console.ironwatch.webyne.com`),
+  separate from the IronWatch UI. All consoles share that one origin, so when a console starts and ends the
+  browser is told to drop what earlier BMC pages left there (`Clear-Site-Data: "cache", "storage"`, their
+  cookies expired), BMC pages may not install service workers, and the console cookie is `__Host-` (IW-AUD-016).
 - Opening and closing are audited (`BMC_CONSOLE_OPEN` / `BMC_CONSOLE_CLOSE`, with path and request count).
-- Open port 9443/tcp in the VPS firewall (`sudo ufw allow 9443/tcp`). Without a domain, one BMC console
-  per browser at a time works reliably (BMC cookies are per host); with a domain each BMC can later get
-  its own name.
+- Without a console name, browsers reach `https://<IronWatch host>:9443` directly. Docker publishes 9443
+  past ufw, so it is open to the internet without a ufw rule. With a console name in front (host nginx
+  -> `127.0.0.1:9443`, see deploy/DOMAIN.md), set `BMC_CONSOLE_BIND=127.0.0.1` so 9443 is not public.
+  One BMC console per browser at a time works reliably (BMC cookies are per host).
 

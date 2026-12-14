@@ -138,6 +138,8 @@ curl -sI https://console.ironwatch.webyne.com/ | head -1     # 401 from the cons
 ```
 
 Then open a BMC web console from a server page: the address bar shows
-`console.ironwatch.webyne.com` with a padlock. The old `https://<ip>:9443` still answers.
+`console.ironwatch.webyne.com` with a padlock. The old `https://<ip>:9443` answers too until
+`BMC_CONSOLE_BIND=127.0.0.1` is set in `.env` (then `docker compose up -d nginx`): the host nginx reaches
+the console on 127.0.0.1 only, so 9443 need not be public (IW-AUD-034).
 A browser that visited the name before the certificate was issued may have cached the
 mismatch; a reload fixes it.

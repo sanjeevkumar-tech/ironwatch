@@ -1,9 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { AssetsService } from '../assets/assets.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
-import { DiscoveryProtocol } from '@prisma/client';
+import { DiscoveryProtocol, OrgRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { Tracked } from '../../common/ops/ops-registry';
@@ -23,6 +23,25 @@ export interface CreateDiscoveryJobDto {
   ports?: number[];
   /** Scan a private network through this DC agent */
   agentId?: string;
+}
+
+/**
+ * Ports a scan may check: the ones servers are managed on (SSH, web, IPMI, VNC). Anything else in a
+ * request is dropped, so a scan cannot be used to look for other services (IW-AUD-015).
+ */
+export const DISCOVERY_PORTS = [22, 80, 443, 623, 5900, 5901, 8080, 8443];
+/** A scan from the IronWatch server itself (no DC agent) covers at most a /24, and only an admin starts one. */
+const DIRECT_MIN_PREFIX = 24;
+
+export interface DiscoveryActor {
+  isSuperAdmin?: boolean;
+  orgRole?: OrgRole;
+}
+
+/** The requested ports that are on DISCOVERY_PORTS; the default set when none are. */
+export function scanPorts(requested: unknown): number[] {
+  const wanted = Array.isArray(requested) ? requested.map(Number).filter((p) => DISCOVERY_PORTS.includes(p)) : [];
+  return wanted.length ? [...new Set(wanted)] : [623, 443, 22, 80];
 }
 
 const ipNum = (ip: string) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0);
@@ -51,7 +70,7 @@ export class DiscoveryService {
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
-  async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string, subnetId?: string) {
+  async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string, subnetId?: string, actor?: DiscoveryActor) {
     const cidr = String(dto.cidrRange ?? '').trim();
     if (!/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cidr)) throw new BadRequestException('Enter the network to scan, e.g. 10.12.14.0/24');
     const base = cidr.split('/')[0];
@@ -70,6 +89,14 @@ export class DiscoveryService {
       // Scanning a private network from the cloud server would mean a direct route to it
       throw new BadRequestException(`${cidr} is a private network: choose the DC agent that sits in that network under "Scan through".`);
     }
+    if (!agentId && actor) {
+      // From the IronWatch server the probes go out to the internet in IronWatch's name (IW-AUD-015)
+      const admin = actor.isSuperAdmin || actor.orgRole === OrgRole.OWNER || actor.orgRole === OrgRole.ADMIN;
+      if (!admin) throw new ForbiddenException('Only an admin can scan a network from the IronWatch server. Scan through a DC agent instead.');
+      if (!(prefix >= DIRECT_MIN_PREFIX && prefix <= 32)) {
+        throw new BadRequestException(`From the IronWatch server, scan at most a /${DIRECT_MIN_PREFIX} (256 addresses) at a time`);
+      }
+    }
     const validProtocols = new Set(Object.values(DiscoveryProtocol));
     const protocols = (dto.protocols ?? ['IPMI', 'REDFISH', 'SSH'])
       .map((p) => p.toUpperCase())
@@ -84,7 +111,7 @@ export class DiscoveryService {
         organizationId: orgId,
         createdById: userId,
         ...(subnetId && { subnetId }),
-        options: { timeout: dto.timeout ?? 5000, ports: dto.ports ?? [623, 443, 22, 80], ...(agentId && { agentId }) },
+        options: { timeout: dto.timeout ?? 5000, ports: scanPorts(dto.ports), ...(agentId && { agentId }) },
       },
     });
 
