@@ -322,7 +322,7 @@ services:
   # Let's Encrypt certificate + renewal (COMPOSE_PROFILES=letsencrypt)
   # ============================================================
   certbot:
-    image: certbot/certbot:v3.0.1@sha256:4d8875e85a2af373262914e15c0a149e1985c5bbd05ac433fe4763f465020fcf
+    image: certbot/certbot:v3.3.0@sha256:632f197de473512f77f60cbea4b5a80ed42b5e9bb6f9e103c997d73549711ebb
     container_name: nexusbmc-certbot
     <<: *hardened
     cap_add: [DAC_OVERRIDE]
