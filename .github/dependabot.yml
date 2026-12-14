@@ -1,0 +1,19 @@
+# Proposes updates for the pinned digests and action SHAs (IW-AUD-031, IW-AUD-032).
+# Images and actions are pinned so nothing changes without a reviewed pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directories:
+      - /apps/backend
+      - /apps/frontend
+      - /infrastructure/docker/console-browser
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /infrastructure/docker
+    schedule:
+      interval: weekly

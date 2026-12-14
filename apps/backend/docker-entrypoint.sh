@@ -35,7 +35,8 @@ p.user.count()
 
 if [ "$USER_COUNT" = "0" ]; then
   echo "[entrypoint] Empty database: creating admin user and default organization..."
-  npx prisma db seed
+  # The image carries the seed compiled to JS (no ts-node at runtime); a dev checkout uses prisma db seed
+  if [ -f dist/prisma/seed.js ]; then node dist/prisma/seed.js; else npx prisma db seed; fi
 else
   echo "[entrypoint] Database already has $USER_COUNT user(s); skipping seed."
 fi

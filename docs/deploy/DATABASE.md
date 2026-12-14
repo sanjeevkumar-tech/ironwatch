@@ -57,6 +57,47 @@ rsync -az root@<VPS IP>:/opt/ironwatch/infrastructure/docker/backups/ ./ironwatc
 Also keep `ENCRYPTION_KEY` from `.env` somewhere safe (a password manager). Without it the
 restored BMC credentials and alert tokens cannot be decrypted.
 
+### Who can read the dumps, and encryption (IW-AUD-028)
+
+A dump holds every stored BMC password (encrypted with `ENCRYPTION_KEY`, which sits in `.env` on the
+same server). The backup service therefore writes dumps readable by root only (`0600`, folder
+`0700`); older dumps are tightened at its next start. Read them with `sudo`.
+
+To encrypt the dumps, make an [age](https://age-encryption.org) key pair **on your own machine**, not on
+the server, and keep the private key with `ENCRYPTION_KEY` in the password manager:
+
+```bash
+age-keygen -o ironwatch-backup-key.txt     # prints the public key: age1...
+```
+
+Put only the public key in the server's `.env` and restart the service:
+
+```bash
+BACKUP_AGE_RECIPIENT=age1...                # in infrastructure/docker/.env
+docker compose up -d --no-deps db-backup
+docker compose run --rm -e BACKUP_ONCE=1 db-backup   # writes backups/nexusbmc-<date>.dump.age
+```
+
+From then on dumps are `.dump.age`. If encryption is set and fails, the backup fails; it is never
+written unencrypted instead. Someone who copies the server's disk then has neither the database
+nor the means to open its backups. To restore, decrypt on the machine with the private key,
+copy the `.dump` to the server and run the restore script:
+
+```bash
+age -d -i ironwatch-backup-key.txt nexusbmc-20261001-020000.dump.age > nexusbmc-20261001-020000.dump
+```
+
+Off-site copies are not automated yet (`OFFSITE_BACKUP_TARGET` is only reported on the checklist).
+Pull them as above, and once a quarter restore one into a scratch database to prove it works:
+
+```bash
+docker run -d --rm --name iw-restore-test -e POSTGRES_PASSWORD=x postgres:16-alpine
+docker cp nexusbmc-<date>.dump iw-restore-test:/tmp/r.dump
+docker exec iw-restore-test pg_restore -U postgres -d postgres --no-owner /tmp/r.dump
+docker exec iw-restore-test psql -U postgres -c 'select count(*) from assets'
+docker stop iw-restore-test
+```
+
 ## Restore
 
 ```bash

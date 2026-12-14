@@ -3,7 +3,7 @@
 # Build from the repo root:  docker build -f apps/frontend/Dockerfile .
 # ============================================================
 
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS builder
 WORKDIR /app
 
 # Build tools let native modules from other workspaces (argon2) install if no prebuild matches
@@ -35,7 +35,7 @@ WORKDIR /app/apps/frontend
 RUN npm run build
 
 # ============================================================
-FROM node:22-alpine AS runner
+FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \

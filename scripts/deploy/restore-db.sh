@@ -9,6 +9,13 @@ set -euo pipefail
 
 DUMP="${1:?Usage: restore-db.sh <path-to-.dump>}"
 [ -s "$DUMP" ] || { echo "No such backup: $DUMP"; exit 1; }
+case "$DUMP" in
+  *.age)
+    # Encrypted with BACKUP_AGE_RECIPIENT; the private key is not on the server (IW-AUD-028)
+    echo "$DUMP is encrypted. Decrypt it where the private key is kept, copy the .dump here, then run this again:"
+    echo "  age -d -i key.txt $(basename "$DUMP") > $(basename "$DUMP" .age)"
+    exit 1 ;;
+esac
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT/infrastructure/docker"
 DB_USER=$(grep '^DB_USER=' .env | cut -d= -f2-); DB_NAME=$(grep '^DB_NAME=' .env | cut -d= -f2-)

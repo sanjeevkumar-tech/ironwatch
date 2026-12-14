@@ -18,7 +18,7 @@ services:
   # Database
   # ============================================================
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     container_name: nexusbmc-postgres
     restart: unless-stopped
     logging: *logging
@@ -45,7 +45,7 @@ services:
   # Cache / Queue
   # ============================================================
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     container_name: nexusbmc-redis
     restart: unless-stopped
     logging: *logging
@@ -186,7 +186,7 @@ services:
   # Daily database backups -> ./backups (see docs/GO-LIVE.md to restore)
   # ============================================================
   db-backup:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     container_name: nexusbmc-db-backup
     restart: unless-stopped
     logging: *logging
@@ -200,6 +200,8 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      # age public key (age1...): dumps are encrypted with it; the private key stays off the server (IW-AUD-028)
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
       TZ: ${TZ:-UTC}
     volumes:
       - ./postgres/backup.sh:/backup.sh:ro
@@ -211,7 +213,7 @@ services:
   # One-shot: create a self-signed TLS certificate if none exists
   # ============================================================
   certs:
-    image: alpine:3.20
+    image: alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: nexusbmc-certs
     restart: "no"
     entrypoint: ["/bin/sh", "/certs-init.sh"]
@@ -226,7 +228,7 @@ services:
   # Reverse Proxy (HTTP :80 -> HTTPS :443)
   # ============================================================
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     container_name: nexusbmc-nginx
     restart: unless-stopped
     logging: *logging
@@ -272,7 +274,7 @@ services:
   # Let's Encrypt certificate + renewal (COMPOSE_PROFILES=letsencrypt)
   # ============================================================
   certbot:
-    image: certbot/certbot:v3.0.1
+    image: certbot/certbot:v3.0.1@sha256:4d8875e85a2af373262914e15c0a149e1985c5bbd05ac433fe4763f465020fcf
     container_name: nexusbmc-certbot
     profiles: ["letsencrypt"]
     restart: unless-stopped
