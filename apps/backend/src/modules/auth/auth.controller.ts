@@ -249,13 +249,21 @@ export class AuthController {
       ...(body.useTls && { tlsOptions: { servername: isIP(host.replace(/^\[|\]$/g, '')) ? undefined : host } }),
     });
     try {
+      // Without LDAPS the bind password still never goes out in clear: StartTLS first (IW-AUD-062)
+      if (!body.useTls) {
+        const name = host.replace(/^\[|\]$/g, '');
+        await client.startTLS({ host: name, ...(!isIP(name) && { servername: name }), minVersion: 'TLSv1.2' });
+      }
       await client.bind(body.bindDn, body.bindPassword);
       return { success: true, message: 'LDAP connection successful' };
     } catch (err: unknown) {
       // One answer for every network failure, so the test cannot tell open, closed and filtered ports apart
       if (err instanceof InvalidCredentialsError) return { success: false, message: 'The LDAP server rejected the bind DN or password.' };
       this.logger.warn(`LDAP test to ${host}:${port} failed: ${err instanceof Error ? err.message : String(err)}`);
-      return { success: false, message: 'Could not connect to the LDAP server or sign in. Check the host, port, TLS setting and bind DN.' };
+      return {
+        success: false,
+        message: 'Could not connect to the LDAP server over TLS or sign in. Check the host, port, TLS setting and bind DN; without LDAPS the server must offer StartTLS, passwords are never sent in clear.',
+      };
     } finally {
       await client.unbind().catch(() => undefined);
     }

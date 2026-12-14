@@ -27,7 +27,8 @@ Browser ──HTTPS :443──► IronWatch VPS (nginx → NestJS → Bull worke
 | Requirement | How |
 |---|---|
 | Agent authentication | 256-bit random token (`iwa_…`), shown once, stored only as a SHA-256 hash. First frame must be `hello` with the token within 5 s, or the socket is closed (4401). |
-| Transport | WSS through nginx `/agent/ws`; the agent verifies the IronWatch certificate (unless `AGENT_INSECURE_TLS=1` for a lab). |
+| Transport | WSS through nginx `/agent/ws`; the agent verifies the IronWatch certificate. A self-signed or private-CA certificate is trusted with `NODE_EXTRA_CA_CERTS=/path/ca.pem` (still checked). `AGENT_INSECURE_TLS=1` (no check) is refused unless IronWatch is on the same machine (`https://127.0.0.1:…`). |
+| Token | `AGENT_TOKEN` (systemd: a root-only `EnvironmentFile`) or `AGENT_TOKEN_FILE`. Agent 1.6+ refuses `--token`: command lines are visible to every user in `ps`. |
 | IPMI over LAN | Agent 1.2+ relays UDP: `open` with `udp: true` gives the agent a datagram socket to the BMC (port 623 must be in ALLOW_PORTS); each frame is one datagram each way. ipmitool on the IronWatch server talks to a local relay port. |
 | ARP cache | Agent 1.3+ answers `arp` with the ARP cache of the machine it runs on (Linux `/proc/net/arp`), only for addresses inside its ALLOW_NETWORKS: which IP answers from which MAC. IronWatch asks every 5 minutes and shows it on the IP address pages ("On the network"); nothing is sent to the BMCs for it. |
 | Command authentication | Commands (`open`, `probe`, `close`, `arp`) are accepted only on an authenticated agent connection and only for servers of that agent's organization that a logged-in user is allowed to operate. One live connection per agent; a second one replaces the first. |
@@ -102,6 +103,9 @@ The program is served at `/api/v1/agents/script`; the source is
 | Symptom | Cause |
 |---|---|
 | Agent log: `IronWatch rejected this agent` | Wrong or replaced token. Issue a new token and restart. |
+| Agent exits: `AGENT_INSECURE_TLS=1 is refused` | Save IronWatch's certificate (PEM) on the agent machine, set `NODE_EXTRA_CA_CERTS` to it and remove `AGENT_INSECURE_TLS`. |
+| Agent exits: `--token is not accepted` | Move the token to `AGENT_TOKEN` or `AGENT_TOKEN_FILE`. |
+| Agent log: `self-signed certificate` / `unable to verify the first certificate` | IronWatch's certificate is not publicly trusted: use `NODE_EXTRA_CA_CERTS` (above). |
 | Agent log: `no answer from IronWatch within 15 s` | IronWatch restarting or unreachable; it keeps retrying. Check `curl https://<domain>/health` from the agent machine. |
 | Server error: `… is a private address … only through a DC agent` | The server has no agent under **Reached via**. |
 | Server error: `… is not in this agent's ALLOW_NETWORKS` / `ALLOW_PORTS` | Extend the agent's settings and restart it. |

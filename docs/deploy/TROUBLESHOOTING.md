@@ -19,6 +19,7 @@ cd infrastructure/docker && docker compose ps && docker compose logs --tail=100 
 | Login works, then you are logged out on every reload | `FRONTEND_URL` does not match the address in the browser, or HTTPS is terminated somewhere else without `X-Forwarded-Proto`. |
 | Live updates do not arrive (status changes only after reload) | WebSocket blocked. A proxy/CDN in front must allow WebSockets on `/socket.io/`. Readiness shows `websocket.clients`. |
 | HTTP 429 *Too Many Requests* | nginx rate limit. Scripts should slow down; your IP may also be auto-blocked: **Security → Blocked IPs**, and add it to `SECURITY_ALLOWLIST`. |
+| *Your IP address is blocked by IronWatch security* for the whole office, sign-in page included | Unblock it from the server (below), then add the office range under **Security → Trusted IPs** or to `SECURITY_ALLOWLIST`. An address someone is signed in from is never blocked automatically, but one nobody is using at that moment can be. |
 | Server stays *Offline* | Direct BMC: VPS cannot reach it on 443 (test with `curl`, see [BMC.md](BMC.md)). Private BMC: no DC agent selected, or agent offline. |
 | *No Redfish credentials found for asset* | Add a REDFISH credential under the server's **Credentials** tab. |
 | IPMI page: *ipmitool not found* | Only outside Docker; the backend image includes ipmitool. |
@@ -32,5 +33,9 @@ docker compose exec backend sh -c 'curl -s localhost:4000/api/v1/health/ready'  
 docker compose exec backend npx prisma migrate status                          # migrations
 docker compose exec redis redis-cli info memory | head     # the password comes from REDISCLI_AUTH in the container
 docker compose exec nginx nginx -t                                               # nginx config
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT ip, origin, \"expiresAt\" FROM blocked_ips"'   # blocked addresses
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'     # break-glass unblock (takes effect within 30 s)
+DELETE FROM blocked_ips WHERE ip = '203.0.113.5';
+SQL
 echo | openssl s_client -connect localhost:443 -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -issuer -dates
 ```

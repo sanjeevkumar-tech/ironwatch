@@ -1,11 +1,37 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client } from 'ldapts';
+import { isIP } from 'net';
+import type { ConnectionOptions } from 'tls';
 
 /** RFC 4515 escaping, so a username cannot change the search filter (e.g. "*" or ")(uid=*"). */
 export const escapeFilter = (v: string) => v.replace(/[\\*()\0]/g, (c) => '\\' + c.charCodeAt(0).toString(16).padStart(2, '0'));
 
 const createClient = (opts: { url: string }) => new Client({ ...opts, timeout: 10000, connectTimeout: 10000 });
+
+export type LdapTransport = 'ldaps' | 'starttls' | 'plain' | 'refused';
+
+/**
+ * How passwords reach the directory (IW-AUD-062): ldaps:// is TLS from the start, ldap:// with
+ * LDAP_TLS=true upgrades with StartTLS before any bind. Plain ldap:// is refused unless
+ * LDAP_ALLOW_PLAINTEXT=true (a lab), because bind and user passwords would cross the network in clear.
+ */
+export function ldapTransport(url: string, tls: boolean, allowPlaintext: boolean): LdapTransport {
+  if (/^ldaps:\/\//i.test(url)) return 'ldaps';
+  if (tls) return 'starttls';
+  return allowPlaintext ? 'plain' : 'refused';
+}
+
+/** TLS options that check the certificate against the host in the URL (not "localhost"). */
+export function ldapTlsOptions(url: string): ConnectionOptions {
+  let host = '';
+  try {
+    host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    // an unparsable URL fails when connecting
+  }
+  return { host, ...(host && !isIP(host) && { servername: host }), minVersion: 'TLSv1.2' };
+}
 
 export interface LdapUser {
   dn: string;
@@ -37,7 +63,15 @@ export class LdapService {
     username = username.includes('\\') ? username.split('\\').pop()!.trim() : username.trim();
     if (!username || username.length > 128) throw new UnauthorizedException('Invalid LDAP credentials');
 
-    const url = this.configService.get<string>('ldap.url');
+    const url = this.configService.get<string>('ldap.url') ?? '';
+    const transport = ldapTransport(url, this.configService.get<boolean>('ldap.tls', false), this.configService.get<boolean>('ldap.allowPlaintext', false));
+    if (transport === 'refused') {
+      this.logger.error('LDAP sign-in refused: LDAP_URL is plain ldap:// without LDAP_TLS=true, so passwords would cross the network in clear. Use ldaps:// or set LDAP_TLS=true (StartTLS).');
+      throw new UnauthorizedException('LDAP authentication failed');
+    }
+    const secure = async (c: Client) => {
+      if (transport === 'starttls') await c.startTLS(ldapTlsOptions(url));
+    };
     const bindDn = this.configService.get<string>('ldap.bindDn');
     const bindPassword = this.configService.get<string>('ldap.bindPassword');
     const userSearchBase = this.configService.get<string>('ldap.userSearchBase');
@@ -45,10 +79,11 @@ export class LdapService {
       .get<string>('ldap.userSearchFilter', '(uid={{username}})')
       .split('{{username}}').join(escapeFilter(username));
 
-    const client = createClient({ url: url! });
+    const client = createClient({ url });
 
     try {
-      // Bind with service account
+      // Bind with service account (after StartTLS, when the URL is ldap://)
+      await secure(client);
       await client.bind(bindDn!, bindPassword!);
 
       // Search for user
@@ -70,8 +105,9 @@ export class LdapService {
       await client.unbind();
 
       // Bind with user credentials to verify password
-      const userClient = createClient({ url: url! });
+      const userClient = createClient({ url });
       try {
+        await secure(userClient);
         await userClient.bind(userDn, password);
         await userClient.unbind();
       } catch {

@@ -258,16 +258,28 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     if (this.httpErrors.size > 5000) this.httpErrors.clear(); // bounded memory under a flood
     if (hits.length < SECURITY_RULES.scanErrors) return;
     this.httpErrors.delete(ip);
-    void this.raiseIncident({
+    void this.raiseScanIncident(ip, hits.length, status, path, userAgent).catch((e) =>
+      this.logger.warn(`API scan incident failed: ${e instanceof Error ? e.message : e}`),
+    );
+  }
+
+  /**
+   * A burst of rejected requests. From an address the team signs in from (a page polling with an
+   * expired session, a broken bookmark), it is reported but the address is not blocked: blocking
+   * it would lock everyone behind that NAT out, the sign-in page included (IW-AUD-047).
+   */
+  private async raiseScanIncident(ip: string, count: number, status: number, path: string, userAgent?: string) {
+    const known = await this.knownAddress(ip);
+    await this.raiseIncident({
       type: 'API_SCAN',
       severity: 'WARNING',
       ip,
       target: path.slice(0, 200),
-      message: `${hits.length} rejected requests (401/403/404) from ${ip} within ${SECURITY_RULES.scanWindowSec}s; last: ${status} ${path.slice(0, 120)}`,
-      blockMinutes: SECURITY_RULES.scanBlockMin,
+      message: `${count} rejected requests (401/403/404) from ${ip}${known ? ', an address your team signs in from,' : ''} within ${SECURITY_RULES.scanWindowSec}s; last: ${status} ${path.slice(0, 120)}${known ? '. The address is not blocked.' : ''}`,
+      blockMinutes: known ? undefined : SECURITY_RULES.scanBlockMin,
       dedupMinutes: SECURITY_RULES.scanBlockMin,
-      metadata: { userAgent: userAgent?.slice(0, 200) ?? null },
-    }).catch((e) => this.logger.warn(`API scan incident failed: ${e instanceof Error ? e.message : e}`));
+      metadata: { userAgent: userAgent?.slice(0, 200) ?? null, knownAddress: known },
+    });
   }
 
   // ── IronWatch login attempts ───────────────────────────────────────────────
@@ -302,6 +314,23 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
   private async knownAddress(ip: string) {
     try {
       return (await this.prisma.session.count({ where: { ipAddress: ip, lastSeenAt: { gte: minutesAgo(30 * 24 * 60) } } })) > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Someone is signed in from this address right now (a live session refreshed in the last hour).
+   * Blocking it automatically would throw them out with the attacker, so it only alerts (IW-AUD-047).
+   */
+  private async addressInUse(ip: string) {
+    try {
+      const now = new Date();
+      return (
+        (await this.prisma.session.count({
+          where: { ipAddress: ip, isActive: true, expiresAt: { gt: now }, lastSeenAt: { gte: minutesAgo(60) } },
+        })) > 0
+      );
     } catch {
       return false;
     }
@@ -529,8 +558,12 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
 
     let blockedNote = '';
     if (i.ip && i.blockMinutes && SECURITY_RULES.autoBlock && !this.isAllowlisted(i.ip) && !this.isBlocked(i.ip)) {
-      await this.blockIp(i.ip, i.message.slice(0, 300), i.blockMinutes, 'auto');
-      blockedNote = ` IronWatch blocked ${i.ip} for ${i.blockMinutes} min.`;
+      if (await this.addressInUse(i.ip)) {
+        blockedNote = ` ${i.ip} was not blocked: someone is signed in from it right now. Block it by hand on the Security page if it is not your team, or add it to Trusted IPs if it is.`;
+      } else {
+        await this.blockIp(i.ip, i.message.slice(0, 300), i.blockMinutes, 'auto');
+        blockedNote = ` IronWatch blocked ${i.ip} for ${i.blockMinutes} min.`;
+      }
     }
 
     const intel = i.ip ? await this.intel.lookup(i.ip) : null;

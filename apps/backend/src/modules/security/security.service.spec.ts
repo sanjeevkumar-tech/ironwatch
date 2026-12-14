@@ -40,6 +40,11 @@ function setup() {
 
 const flush = () => new Promise((r) => setImmediate(r));
 
+/** Sessions seen from the address: `known` in the last 30 days, `live` of them in use right now. */
+const sessions = (known: number, live = 0) => ({
+  count: jest.fn().mockImplementation(({ where }: { where: { isActive?: boolean } }) => Promise.resolve(where.isActive ? live : known)),
+});
+
 // ---------------------------------------------------------------------------
 // Suite
 // ---------------------------------------------------------------------------
@@ -82,7 +87,7 @@ describe('SecurityService', () => {
 
     it('still blocks an address the team uses when the guessing goes on (15+ tries)', async () => {
       const { prisma, svc } = setup();
-      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(3) };
+      (prisma as Record<string, unknown>).session = sessions(3);
       prisma.securityEvent.findMany
         .mockResolvedValueOnce(Array.from({ length: 15 }, () => ({ target: 'admin' })))
         .mockResolvedValueOnce([{ sourceIp: '150.129.234.35' }]);
@@ -90,6 +95,26 @@ describe('SecurityService', () => {
       await svc.recordLoginFailure({ identifier: 'admin', ip: '150.129.234.35', reason: 'bad_password' });
 
       expect(prisma.blockedIp.upsert).toHaveBeenCalled();
+    });
+
+    it('never auto-blocks an address someone is signed in from right now, but alerts (IW-AUD-047)', async () => {
+      const { prisma, notifications, svc } = setup();
+      (prisma as Record<string, unknown>).session = sessions(4, 1);
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce(Array.from({ length: 30 }, (_, n) => ({ target: `user${n}` })))
+        .mockResolvedValueOnce([]);
+
+      await svc.recordLoginFailure({ identifier: 'user29', ip: '150.129.234.38', reason: 'unknown_user' });
+
+      const created = prisma.securityEvent.create.mock.calls.map((c) => c[0].data);
+      expect(created.map((d) => d.type)).toEqual(['LOGIN_FAILED', 'PASSWORD_SPRAY']);
+      expect(created[1].severity).toBe('CRITICAL');
+      expect(prisma.blockedIp.upsert).not.toHaveBeenCalled();
+      expect(svc.isBlocked('150.129.234.38')).toBe(false);
+      expect(notifications.sendAlert).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ message: expect.stringContaining('was not blocked: someone is signed in from it right now') }),
+      );
     });
 
     it('blocks the IP and alerts after 5 failed logins (brute force)', async () => {
@@ -162,7 +187,7 @@ describe('SecurityService', () => {
 
     it('still blocks the office address when it tries many accounts (9+)', async () => {
       const { prisma, svc } = setup();
-      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(2) };
+      (prisma as Record<string, unknown>).session = sessions(2);
       prisma.securityEvent.findMany
         .mockResolvedValueOnce(Array.from({ length: 9 }, (_, n) => ({ target: `user${n}` })))
         .mockResolvedValueOnce([]);
@@ -174,7 +199,7 @@ describe('SecurityService', () => {
 
     it('still blocks the office address after 15+ failures over a few accounts', async () => {
       const { prisma, svc } = setup();
-      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(2) };
+      (prisma as Record<string, unknown>).session = sessions(2);
       prisma.securityEvent.findMany
         .mockResolvedValueOnce(Array.from({ length: 15 }, (_, n) => ({ target: ['admin', 'root', 'ops'][n % 3] })))
         .mockResolvedValueOnce([]);
@@ -254,6 +279,18 @@ describe('SecurityService', () => {
       const types = prisma.securityEvent.create.mock.calls.map((c) => c[0].data.type);
       expect(types).toContain('API_SCAN');
       expect(prisma.blockedIp.upsert).toHaveBeenCalled();
+    });
+
+    it('reports but does not block a burst of 401/404 from an address the team signs in from', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).session = sessions(2);
+      for (let k = 0; k < 40; k++) svc.trackHttpError('150.129.234.34', 401, '/api/v1/dashboard');
+      await flush();
+      await flush();
+      await flush();
+      const scan = prisma.securityEvent.create.mock.calls.map((c) => c[0].data).find((d) => d.type === 'API_SCAN');
+      expect(scan).toMatchObject({ severity: 'WARNING', message: expect.stringContaining('The address is not blocked') });
+      expect(prisma.blockedIp.upsert).not.toHaveBeenCalled();
     });
   });
 

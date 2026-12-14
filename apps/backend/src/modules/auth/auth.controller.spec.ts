@@ -335,7 +335,7 @@ describe('AuthController: the LDAP test cannot probe internal ports (IW-AUD-022)
     process.env.OUTBOUND_ALLOW_PRIVATE = 'true';
     const res = await controller.testLdap(body('127.0.0.1', 1));
     expect(res.success).toBe(false);
-    expect(res.message).toMatch(/^Could not connect to the LDAP server or sign in/);
+    expect(res.message).toMatch(/^Could not connect to the LDAP server over TLS or sign in/);
     expect(res.message).not.toMatch(/ECONNREFUSED|refused|timeout/i);
   });
 });

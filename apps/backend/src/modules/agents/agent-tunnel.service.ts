@@ -16,7 +16,7 @@ import { clientIpOf } from '../../common/utils/ip.util';
 import { resolveDirectBmc } from '../../common/utils/network-policy';
 import { AuditService } from '../audit/audit.service';
 import { SecurityService } from '../security/security.service';
-import { AgentChannel, ControlMessage, parseDataFrame } from './agent-channel';
+import { AgentChannel, ControlMessage, agentArpEntries, agentNetworks, agentText, parseDataFrame } from './agent-channel';
 
 export const AGENT_WS_PATH = '/agent/ws';
 const HELLO_TIMEOUT_MS = 5000;
@@ -24,6 +24,10 @@ const HELLO_TIMEOUT_MS = 5000;
 const REJECT_AUDIT_WINDOW_MS = 15 * 60_000;
 const REJECT_AUDIT_MAX_IPS = 1000;
 const OPEN_TIMEOUT_MS = 10_000;
+/** Largest frame from an agent: data frames are TCP chunks (64 KiB) and UDP datagrams, an ARP answer about 1-2 MiB. */
+const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+/** A hello is a token, a version, a hostname and two short lists. */
+const MAX_HELLO_BYTES = 64 * 1024;
 /** WebSocket ping every 30 s; an agent that misses one is treated as gone (half-open TCP). */
 const HEARTBEAT_MS = 30_000;
 
@@ -66,7 +70,7 @@ interface Connected {
 @Injectable()
 export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentTunnelService.name);
-  private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 16 * 1024 * 1024 });
+  private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_FRAME_BYTES });
   private readonly agents = new Map<string, Connected>();
   private heartbeat?: NodeJS.Timeout;
   private readonly rejectAudited = new Map<string, number>();
@@ -167,6 +171,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         // One hello per connection: more messages before the answer are dropped, not looked up
         if (helloSent) return;
         helloSent = true;
+        if (data.length > MAX_HELLO_BYTES) return ws.close(1009, 'hello too large');
         void this.handleHello(ws, data.toString('utf8'), remoteIp).then((c) => {
           clearTimeout(helloTimer);
           if (c) conn = c;
@@ -187,6 +192,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       } catch {
         return;
       }
+      if (!msg || typeof msg !== 'object') return;
       this.handleControl(conn, msg);
     });
 
@@ -242,7 +248,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     let hello: Extract<ControlMessage, { t: 'hello' }>;
     try {
       hello = JSON.parse(raw);
-      if (hello.t !== 'hello' || typeof hello.token !== 'string') throw new Error('bad hello');
+      if (hello.t !== 'hello' || typeof hello.token !== 'string' || hello.token.length > 256) throw new Error('bad hello');
     } catch {
       ws.close(4400, 'expected hello');
       return null;
@@ -256,7 +262,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
           resource: 'dc-agent',
           ipAddress: remoteIp,
           status: 'failure',
-          metadata: { reason: 'unknown or revoked token', hostname: hello.hostname?.slice(0, 120), version: hello.version?.slice(0, 40) },
+          metadata: { reason: 'unknown or revoked token', hostname: agentText(hello.hostname, 120), version: agentText(hello.version, 40) },
         });
       }
       ws.close(4401, 'unknown agent token');
@@ -266,13 +272,15 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     this.agents.get(agent.id)?.ws.close(4409, 'replaced by a newer connection');
 
     const ports = Array.isArray(hello.ports) ? hello.ports.filter((n) => Number.isInteger(n) && n > 0 && n < 65536).slice(0, 64) : [];
-    const networks = Array.isArray(hello.networks) ? hello.networks.filter((n) => typeof n === 'string').slice(0, 64) : [];
+    const networks = agentNetworks(hello.networks);
+    const version = agentText(hello.version, 40);
+    const hostname = agentText(hello.hostname, 120);
     await this.prisma.agent.update({
       where: { id: agent.id },
       data: {
         lastSeenAt: new Date(),
-        version: hello.version?.slice(0, 40) ?? null,
-        hostname: hello.hostname?.slice(0, 120) ?? null,
+        version: version ?? null,
+        hostname: hostname ?? null,
         remoteIp: remoteIp ?? null,
         allowedNetworks: networks,
       },
@@ -291,7 +299,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       nextId: 1,
       connectedAt: new Date(),
       remoteIp,
-      hostname: hello.hostname?.slice(0, 120),
+      hostname,
       ports,
       alive: true,
     };
@@ -303,9 +311,9 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       resource: 'dc-agent',
       resourceId: agent.id,
       ipAddress: remoteIp,
-      metadata: { name: agent.name, hostname: conn.hostname, version: hello.version?.slice(0, 40), networks, ports },
+      metadata: { name: agent.name, hostname, version, networks, ports },
     });
-    this.logger.log(`DC agent "${agent.name}" connected from ${remoteIp ?? '?'} (${hello.hostname ?? 'unknown host'}), networks: ${networks.join(', ') || 'none'}`);
+    this.logger.log(`DC agent "${agent.name}" connected from ${remoteIp ?? '?'} (${hostname ?? 'unknown host'}), networks: ${networks.join(', ') || 'none'}`);
     return conn;
   }
 
@@ -327,9 +335,9 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
           clearTimeout(p.timer);
           conn.pendingOpens.delete(msg.ch);
           conn.channels.delete(msg.ch);
-          p.reject(new Error(`DC agent "${conn.name}": ${msg.msg}`));
+          p.reject(new Error(`DC agent "${conn.name}": ${agentText(msg.msg) ?? 'connection failed'}`));
         } else {
-          conn.channels.get(msg.ch)?.remoteClosed(new Error(msg.msg));
+          conn.channels.get(msg.ch)?.remoteClosed(new Error(agentText(msg.msg) ?? 'connection failed'));
         }
         break;
       }
@@ -345,7 +353,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         if (p) {
           clearTimeout(p.timer);
           conn.pendingProbes.delete(msg.id);
-          p.resolve(!!msg.ok, msg.msg);
+          p.resolve(!!msg.ok, agentText(msg.msg));
         }
         break;
       }
@@ -354,7 +362,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         if (p) {
           clearTimeout(p.timer);
           conn.pendingArp.delete(msg.id);
-          p.resolve({ ok: !!msg.ok, entries: Array.isArray(msg.entries) ? msg.entries.slice(0, 20_000) : [], msg: msg.msg });
+          p.resolve({ ok: !!msg.ok, entries: agentArpEntries(msg.entries), msg: agentText(msg.msg) });
         }
         break;
       }
@@ -408,6 +416,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       },
       (msg) => this.send(conn, msg),
       (id) => conn.channels.delete(id),
+      () => conn.ws.bufferedAmount,
     );
     conn.channels.set(ch, channel);
     return new Promise((resolve, reject) => {
@@ -440,6 +449,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       },
       (msg) => this.send(conn, msg),
       (id) => conn.channels.delete(id),
+      () => conn.ws.bufferedAmount,
     );
     conn.channels.set(ch, channel);
     await new Promise<void>((resolve, reject) => {

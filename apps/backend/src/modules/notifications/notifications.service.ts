@@ -112,10 +112,15 @@ export class NotificationsService {
       return;
     }
 
+    const secure = this.configService.get<boolean>('smtp.secure') || false;
     this.transporter = nodemailer.createTransport({
       host,
       port: this.configService.get<number>('smtp.port') || 587,
-      secure: this.configService.get<boolean>('smtp.secure') || false,
+      secure,
+      // Without implicit TLS (465), STARTTLS is required: no fallback to sending the password in clear
+      // when the upgrade is missing or stripped (IW-AUD-062). SMTP_REQUIRE_TLS=false for a lab relay.
+      requireTLS: !secure && process.env.SMTP_REQUIRE_TLS !== 'false',
+      tls: { minVersion: 'TLSv1.2' },
       auth: { user, pass },
     });
 

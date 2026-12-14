@@ -63,6 +63,16 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "$DB_APP_
 GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO "$DB_APP_USER";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "$DB_APP_USER";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO "$DB_APP_USER";
+-- The audit trail is append-only for the API: it adds and reads rows; old rows go only through
+-- prune_audit_logs(), which keeps at least 90 days (IW-AUD-061)
+DO \$\$ BEGIN
+  IF to_regclass('public.audit_logs') IS NOT NULL THEN
+    REVOKE UPDATE, DELETE, TRUNCATE ON public.audit_logs FROM "$DB_APP_USER";
+  END IF;
+  IF to_regprocedure('public.prune_audit_logs(integer)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.prune_audit_logs(integer) TO "$DB_APP_USER";
+  END IF;
+END \$\$;
 SQL
   if ! npx prisma db execute --url "$MIGRATE_URL" --file "$SQL_FILE" >/dev/null 2>&1; then
     rm -f "$SQL_FILE"

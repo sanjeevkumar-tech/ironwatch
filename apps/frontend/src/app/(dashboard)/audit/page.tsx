@@ -60,7 +60,7 @@ export default function AuditPage() {
   const [action, setAction] = useState('');
   const [page, setPage] = useState(1);
 
-  const { data: logsData, isLoading } = useQuery({
+  const { data: logsData, isLoading, error } = useQuery({
     queryKey: ['audit-logs', search, action, page],
     queryFn: () =>
       apiGet<{ items: AuditLog[]; total: number; totalPages: number }>('/audit', {
@@ -70,7 +70,10 @@ export default function AuditPage() {
         limit: 25,
       }),
     staleTime: 15_000,
+    retry: (count, err) => (err as { response?: { status?: number } })?.response?.status !== 403 && count < 2,
   });
+  // The audit log is for administrators (IW-AUD-061)
+  const forbidden = (error as { response?: { status?: number } } | null)?.response?.status === 403;
 
   const logs = logsData?.items ?? [];
   const totalPages = (logsData as { totalPages?: number })?.totalPages ?? 1;
@@ -110,6 +113,8 @@ export default function AuditPage() {
 
       {isLoading ? (
         <PageLoader />
+      ) : forbidden ? (
+        <EmptyState icon={Shield} title="Administrators only" description="Ask an owner or administrator of your organization if you need to see who did what." />
       ) : logs.length === 0 ? (
         <EmptyState
           icon={Shield}

@@ -52,6 +52,7 @@ those needs `docker compose build frontend`.
 | `PRIVATE_BMC_REQUIRES_AGENT` | `true` | Private BMC addresses (10.x, 172.16-31.x, 192.168.x, 100.64.x) are reached only through DC agents: no direct connection, probe or discovery scan from the VPS. Set `false` only when IronWatch itself runs inside the BMC network or behind a separately secured VPN. |
 | `MONITORING_INTERVAL_SECONDS` | `300` | How often every server's BMC is polled. |
 | `METRICS_RETENTION_DAYS` | `30` | Sensor history kept. |
+| `AUDIT_RETENTION_DAYS` | `365` | Audit log rows kept; at least 90, `0` keeps them for ever. Pruned nightly through the database function `prune_audit_logs`; with `DB_APP_USER` set, the API's role cannot change or delete audit rows otherwise. Older rows exist afterwards only in backups (`BACKUP_KEEP_DAYS`), so export first if you must keep them longer. |
 | `REDFISH_VERIFY_SSL` | `false` | Most BMCs use self-signed certificates. |
 | `SECURITY_AUTO_BLOCK` | `true` | Block attacking IPs automatically. |
 | `SECURITY_ALLOWLIST` | empty | Office/VPN IPs or CIDRs never blocked. **Add your own IP.** |
@@ -64,10 +65,21 @@ those needs `docker compose build frontend`.
 
 | Variable | Example | Notes |
 |---|---|---|
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `smtp.gmail.com` / `587` / `false` | |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `smtp.gmail.com` / `587` / `false` | `SMTP_SECURE=true` for port 465 (TLS from the start). |
+| `SMTP_REQUIRE_TLS` | `true` | On 587/25 the server must offer STARTTLS, or no mail (and no password) is sent. `false` only for a lab relay. |
 | `SMTP_USER` | `alerts@yourcompany.com` | |
 | `SMTP_PASSWORD` | Gmail **App Password** | Not the normal account password. |
 | `SMTP_FROM_EMAIL` | empty | Empty = send as `SMTP_USER`. |
+
+## Directory sign-in (LDAP, outside Docker)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `LDAP_URL` | `ldap://localhost:389` | `ldaps://host:636` for TLS from the start. |
+| `LDAP_TLS` | `false` | `true`: StartTLS on an `ldap://` URL before any password is sent. |
+| `LDAP_ALLOW_PLAINTEXT` | `false` | Plain `ldap://` without `LDAP_TLS` is refused (passwords in clear). `true` only for a lab directory. |
+
+A directory with a private CA: give the backend `NODE_EXTRA_CA_CERTS=/path/ca.pem`; certificates are always checked.
 
 Telegram, WhatsApp, Slack and webhook channels need no environment variables; they are set up
 under **Alerts → Channels** and their tokens are stored encrypted in the database.

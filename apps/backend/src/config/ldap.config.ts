@@ -10,5 +10,8 @@ export default registerAs('ldap', () => ({
   userSearchFilter: process.env.LDAP_USER_SEARCH_FILTER || '(uid={{username}})',
   groupSearchBase: process.env.LDAP_GROUP_SEARCH_BASE || 'ou=groups,dc=example,dc=com',
   groupSearchFilter: process.env.LDAP_GROUP_SEARCH_FILTER || '(member={{dn}})',
+  /** StartTLS on an ldap:// URL (ldaps:// is TLS from the start) */
   tls: process.env.LDAP_TLS === 'true',
+  /** Lab only: allow binds over plain ldap:// without StartTLS (passwords cross the network in clear) */
+  allowPlaintext: process.env.LDAP_ALLOW_PLAINTEXT === 'true',
 }));

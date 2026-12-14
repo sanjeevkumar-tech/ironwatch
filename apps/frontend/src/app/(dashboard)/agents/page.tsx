@@ -22,13 +22,31 @@ function serverUrls() {
 
 type Platform = 'linux' | 'docker' | 'windows';
 
-function installCommand(p: Platform, o: { server: string; api: string; token: string; networks: string; insecure: boolean }) {
+/** Where the IronWatch certificate (PEM) goes when it comes from a private CA or is self-signed. */
+const CA_PATH: Record<Platform, string> = {
+  linux: '/etc/ironwatch-agent-ca.pem',
+  docker: '/ca.pem',
+  windows: 'C:\\IronWatchAgent\\ironwatch-ca.pem',
+};
+
+function installCommand(p: Platform, o: { server: string; api: string; token: string; networks: string; privateCa: boolean }) {
   const script = `${o.api}/agents/script`;
-  // ALLOW_PORTS: Redfish (443) and VNC KVM (5900-5902) only; the agent refuses every other port
-  const env = [`IRONWATCH_URL=${o.server}`, `AGENT_TOKEN=${o.token}`, `ALLOW_NETWORKS=${o.networks}`, 'ALLOW_PORTS=443,5900,5901,5902', ...(o.insecure ? ['AGENT_INSECURE_TLS=1'] : [])];
+  // ALLOW_PORTS: Redfish (443) and VNC KVM (5900-5902) only; the agent refuses every other port.
+  // A private certificate is trusted through NODE_EXTRA_CA_CERTS, never by switching checks off (IW-AUD-050).
+  const env = [
+    `IRONWATCH_URL=${o.server}`,
+    `AGENT_TOKEN=${o.token}`,
+    `ALLOW_NETWORKS=${o.networks}`,
+    'ALLOW_PORTS=443,5900,5901,5902',
+    ...(o.privateCa ? [`NODE_EXTRA_CA_CERTS=${CA_PATH[p]}`] : []),
+  ];
+  const caNote = o.privateCa
+    ? [`# First save IronWatch's certificate (PEM) on this machine as ${p === 'docker' ? CA_PATH.linux : CA_PATH[p]}`]
+    : [];
   if (p === 'linux') {
     return [
       '# Needs Node.js 22+  (Ubuntu/Debian: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs)',
+      ...caNote,
       'sudo mkdir -p /opt/ironwatch-agent',
       `sudo curl -fsSL ${script} -o /opt/ironwatch-agent/ironwatch-agent.mjs`,
       `printf '%s\\n' ${env.map((e) => `'${e}'`).join(' ')} | sudo tee /etc/ironwatch-agent.env >/dev/null`,
@@ -66,13 +84,16 @@ function installCommand(p: Platform, o: { server: string; api: string; token: st
   }
   if (p === 'docker') {
     return [
+      ...caNote,
       'docker run -d --name ironwatch-agent --restart unless-stopped --network host \\',
+      ...(o.privateCa ? [`  -v ${CA_PATH.linux}:${CA_PATH.docker}:ro \\`] : []),
       ...env.map((e) => `  -e ${e} \\`),
       `  node:22-alpine sh -c "wget -qO /agent.mjs ${script} && exec node /agent.mjs"`,
     ].join('\n');
   }
   return [
     '# PowerShell, on a Windows machine in the DC with Node.js 22+ installed',
+    ...caNote,
     'New-Item -ItemType Directory -Force C:\\IronWatchAgent | Out-Null',
     `Invoke-WebRequest ${script} -OutFile C:\\IronWatchAgent\\ironwatch-agent.mjs`,
     ...env.map((e) => {
@@ -114,7 +135,7 @@ function InstallPanel({ agentName, token }: { agentName: string; token: string }
   const urls = useMemo(serverUrls, []);
   const [server, setServer] = useState(urls.server);
   const [networks, setNetworks] = useState('10.12.12.0/24,10.11.12.0/24');
-  const [insecure, setInsecure] = useState(false);
+  const [privateCa, setPrivateCa] = useState(false);
   const [platform, setPlatform] = useState<Platform>('linux');
   const api = urls.server === server ? urls.api : `${server.replace(/\/+$/, '')}${new URL(urls.api).pathname}`;
   const cleanNetworks = networks.split(/[\s,]+/).filter(Boolean).join(',');
@@ -141,8 +162,8 @@ function InstallPanel({ agentName, token }: { agentName: string; token: string }
         </label>
       </div>
       <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <input id="agent-insecure" type="checkbox" checked={insecure} onChange={(e) => setInsecure(e.target.checked)} />
-        IronWatch uses a self-signed HTTPS certificate
+        <input id="agent-private-ca" type="checkbox" checked={privateCa} onChange={(e) => setPrivateCa(e.target.checked)} />
+        IronWatch uses a self-signed or private-CA HTTPS certificate (the agent will trust that certificate file, and still check it)
       </label>
 
       <div>
@@ -165,7 +186,7 @@ function InstallPanel({ agentName, token }: { agentName: string; token: string }
             </button>
           ))}
         </div>
-        <CopyBlock label="install commands" text={installCommand(platform, { server: server.replace(/\/+$/, ''), api, token, networks: cleanNetworks, insecure })} />
+        <CopyBlock label="install commands" text={installCommand(platform, { server: server.replace(/\/+$/, ''), api, token, networks: cleanNetworks, privateCa })} />
         <p className="mt-2 text-xs text-muted-foreground">
           Run this on any machine in the DC that can reach the BMCs: a small VM, a jump host or a spare server. It only makes an outgoing HTTPS
           connection, so you do not need a VPN, port forwarding or firewall change.

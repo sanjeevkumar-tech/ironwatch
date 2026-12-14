@@ -814,6 +814,8 @@ model AuditLog {
   id         String   @id @default(cuid())
   userId     String?
   user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// The user's e-mail, copied in by a database trigger when the account is deleted (IW-AUD-061)
+  actorLabel String?
   orgId      String?
   action     String
   resource   String

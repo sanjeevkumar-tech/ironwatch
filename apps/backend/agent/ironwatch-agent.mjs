@@ -20,23 +20,39 @@
  *
  * Optional:
  *   ALLOW_PORTS=443,5900   TCP ports it may open on BMCs (default 443,5900,5901,5902: Redfish + VNC)
- *   AGENT_INSECURE_TLS=1   only when IronWatch uses a self-signed certificate
+ *   AGENT_TOKEN_FILE=/path read the token from this file instead of AGENT_TOKEN
+ *   NODE_EXTRA_CA_CERTS=/path/ca.pem   when IronWatch's certificate comes from a private CA or is
+ *                          self-signed: the agent then trusts that certificate and still checks it
+ *   AGENT_INSECURE_TLS=1   no certificate check at all; only accepted when IronWatch runs on this
+ *                          same machine (IRONWATCH_URL https://127.0.0.1:...)
+ *
+ * The token is never accepted on the command line (--token): every user of the machine sees it in ps.
  */
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
-// ── Configuration (environment variables, or --url / --token / --allow flags) ─────────────────
+// ── Configuration (environment variables, or --url / --allow / --ports flags) ─────────────────
 const argv = process.argv.slice(2);
 const flag = (name) => {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const BASE_URL = (flag('url') ?? process.env.IRONWATCH_URL ?? '').trim().replace(/\/+$/, '');
-const TOKEN = (flag('token') ?? process.env.AGENT_TOKEN ?? '').trim();
+if (flag('token') !== undefined || argv.some((a) => a.startsWith('--token='))) {
+  fail('--token is not accepted: every user of this machine can read it in the process list. Put the token in AGENT_TOKEN (e.g. a root-only EnvironmentFile) or in a file named by AGENT_TOKEN_FILE.');
+}
+function readTokenFile(path) {
+  try {
+    return fs.readFileSync(path, 'utf8');
+  } catch (err) {
+    fail(`AGENT_TOKEN_FILE: cannot read ${path} (${err.code ?? err.message})`);
+  }
+}
+const TOKEN = (process.env.AGENT_TOKEN_FILE ? readTokenFile(process.env.AGENT_TOKEN_FILE) : process.env.AGENT_TOKEN ?? '').trim();
 const ALLOW = (flag('allow') ?? process.env.ALLOW_NETWORKS ?? '')
   .split(',')
   .map((s) => s.trim())
@@ -47,8 +63,6 @@ const PORTS = (flag('ports') ?? process.env.ALLOW_PORTS ?? '443,5900,5901,5902')
   .map((s) => Number(s.trim()))
   .filter((n) => Number.isInteger(n) && n > 0 && n < 65536);
 
-if (process.env.AGENT_INSECURE_TLS === '1') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
 function fail(msg) {
   console.error(`[ironwatch-agent] ${msg}`);
   process.exit(1);
@@ -57,6 +71,21 @@ if (typeof WebSocket === 'undefined') fail(`Node.js 22 or newer is required (thi
 if (!/^https?:\/\//.test(BASE_URL)) fail('Set IRONWATCH_URL, e.g. https://ironwatch.example.com');
 if (!TOKEN) fail('Set AGENT_TOKEN (shown in IronWatch when you added this agent).');
 if (ALLOW.length === 0) fail('Set ALLOW_NETWORKS to the BMC networks of this DC, e.g. 10.12.12.0/24,10.11.12.0/24');
+
+// Switching certificate checks off lets anyone on the path read the token and drive the relay (IW-AUD-050):
+// only for an IronWatch on this same machine. Anything else trusts its own CA with NODE_EXTRA_CA_CERTS.
+if (process.env.AGENT_INSECURE_TLS === '1') {
+  const host = new URL(BASE_URL).hostname.replace(/^\[|\]$/g, '');
+  const loopback = host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+  if (!loopback) {
+    fail(
+      `AGENT_INSECURE_TLS=1 is refused for ${host}: without certificate checks anyone between this DC and IronWatch can take the agent's token. ` +
+        'If IronWatch uses a self-signed or private-CA certificate, save that certificate (PEM) on this machine, set NODE_EXTRA_CA_CERTS=/path/to/it and remove AGENT_INSECURE_TLS.',
+    );
+  }
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  console.warn('[ironwatch-agent] WARNING: certificate checks are OFF (AGENT_INSECURE_TLS=1). Accepted only because IronWatch is on this machine.');
+}
 
 const WS_URL = `${BASE_URL.replace(/^http/, 'ws')}/agent/ws`;
 
