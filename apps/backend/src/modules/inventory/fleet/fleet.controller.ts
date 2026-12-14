@@ -9,6 +9,7 @@ import type { FleetFilters } from './fleet.util';
 import type { ReportFormat, ReportType } from './fleet.reports';
 import { OrganizationId } from '../../../common/decorators/organization.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
+import { Audited } from '../../../common/interceptors/bmc-audit.interceptor';
 
 class FleetFilterDto implements FleetFilters {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) search?: string;
@@ -97,6 +98,7 @@ export class FleetController {
 
   @Get('reports/:type')
   @ApiOperation({ summary: 'Download a report (servers, memory, storage, assets) as PDF, Excel or CSV' })
+  @Audited({ action: 'REPORT_EXPORT', resource: 'fleet-report', idParam: 'type', query: true })
   async report(@OrganizationId() orgId: string, @Param('type') type: string, @Query() q: ReportQueryDto, @Res() res: Response) {
     if (!['servers', 'memory', 'storage', 'assets'].includes(type)) {
       res.status(400).json({ success: false, message: 'Report must be servers, memory, storage or assets' });

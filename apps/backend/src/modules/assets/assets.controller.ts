@@ -19,6 +19,7 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
+import { Audited } from '../../common/interceptors/bmc-audit.interceptor';
 
 @ApiTags('Assets')
 @ApiBearerAuth('JWT-auth')
@@ -127,6 +128,7 @@ export class AssetsController {
   @Post(':id/credentials')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Add credential to asset' })
+  @Audited({ action: 'CREDENTIAL_ADD', assetParam: 'id', bodyFields: ['type', 'username', 'port'], fieldNames: true })
   addCredential(
     @Param('id') assetId: string,
     @OrganizationId() orgId: string,
@@ -141,6 +143,7 @@ export class AssetsController {
   @Delete(':id/credentials/:credId')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Remove credential from asset' })
+  @Audited({ action: 'CREDENTIAL_REMOVE', assetParam: 'id' })
   removeCredential(
     @Param('id') assetId: string,
     @Param('credId') credId: string,

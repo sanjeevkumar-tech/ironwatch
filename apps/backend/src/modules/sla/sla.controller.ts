@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import { SlaService } from './sla.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { PortalRoute } from '../../common/decorators/portal-route.decorator';
+import { Audited } from '../../common/interceptors/bmc-audit.interceptor';
 
 class SlaQuery {
   @Matches(/^\d{4}-\d{2}$/, { message: 'month must look like 2026-10' }) month: string;
@@ -31,6 +32,7 @@ export class SlaController {
 
   @Get('export')
   @ApiOperation({ summary: 'The uptime report as PDF, Excel or CSV' })
+  @Audited({ action: 'REPORT_EXPORT', resource: 'sla-report', query: true })
   async export(@OrganizationId() orgId: string, @Query() q: SlaQuery, @Res() res: Response) {
     const file = await this.sla.export(orgId, q.month, q.format ?? 'pdf', q.customerId);
     res.setHeader('Content-Type', file.type);

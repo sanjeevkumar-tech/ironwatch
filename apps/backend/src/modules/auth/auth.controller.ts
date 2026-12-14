@@ -28,6 +28,7 @@ import type { TokenPair } from './token.service';
 import { assertCookieRequestFromApp, isWebClient } from '../../common/utils/web-client';
 import { resolveEgressHost } from '../../common/utils/egress';
 import { isIP } from 'net';
+import { Audited } from '../../common/interceptors/bmc-audit.interceptor';
 
 /** Scope of the refresh-token cookie: the auth endpoints that need it (refresh, logout). */
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -193,6 +194,7 @@ export class AuthController {
   @Post('mfa/setup')
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Initialize MFA setup - returns QR code and secret' })
+  @Audited({ action: 'MFA_SETUP_START', resource: 'user', self: true })
   async setupMfa(@CurrentUser() user: JwtPayload) {
     return this.authService.setupMfa(user.sub);
   }
@@ -202,6 +204,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Verify MFA code and enable MFA for the account' })
+  @Audited({ action: 'MFA_ENABLE', resource: 'user', self: true })
   async verifyMfa(@CurrentUser() user: JwtPayload, @Body() dto: VerifyMfaDto) {
     return this.authService.verifyAndEnableMfa(user.sub, dto.code);
   }
@@ -211,6 +214,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Disable MFA (requires valid MFA code to confirm)' })
+  @Audited({ action: 'MFA_DISABLE', resource: 'user', self: true })
   async disableMfa(@CurrentUser() user: JwtPayload, @Body() dto: VerifyMfaDto) {
     await this.authService.disableMfa(user.sub, dto.code);
     return { message: 'MFA disabled successfully' };

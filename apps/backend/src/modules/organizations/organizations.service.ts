@@ -238,6 +238,7 @@ export class OrganizationsService {
       }
     }
     if (!userId) throw new BadRequestException('userId or email is required');
+    if (!created) await this.assertMayAdopt(orgId, userId, actor);
 
     const existing = await this.prisma.organizationMember.findUnique({
       where: { organizationId_userId: { organizationId: orgId, userId } },
@@ -301,7 +302,7 @@ export class OrganizationsService {
     await this.prisma.organizationMember.deleteMany({
       where: { organizationId: orgId, userId },
     });
-    return { message: 'Member removed' };
+    return { message: 'Member removed', previousRole: target?.role };
   }
 
   async updateMemberRole(orgId: string, userId: string, role: OrgRole, actor?: Actor) {
@@ -309,10 +310,11 @@ export class OrganizationsService {
     if (!target) throw new NotFoundException('Member not found');
     await this.assertMayAssign(orgId, actor, role, target.role);
     if (target.role === OrgRole.OWNER && role !== OrgRole.OWNER) await this.assertNotLastOwner(orgId, userId);
-    return this.prisma.organizationMember.update({
+    const updated = await this.prisma.organizationMember.update({
       where: { organizationId_userId: { organizationId: orgId, userId } },
       data: { role },
     });
+    return { ...updated, previousRole: target.role }; // recorded in the audit log (IW-AUD-027)
   }
 
   /**
@@ -343,6 +345,25 @@ export class OrganizationsService {
     if (!user) throw new NotFoundException('Member not found');
     if (user.isSuperAdmin || user.memberships.length) {
       throw new ForbiddenException('This person also belongs to another organization; only they or a super administrator can reset the password');
+    }
+  }
+
+  /**
+   * An existing account joins an organization only if nobody else has a claim on it (IW-AUD-014). Adding
+   * it shows its profile, last sign-in and 2-step status to this organization's admins, and it was the
+   * first step of taking the account over. An account that belongs to another organization, or a super
+   * administrator, is added only by a super administrator. Someone whose only organization was this one
+   * (removed earlier) may be added back.
+   */
+  private async assertMayAdopt(orgId: string, userId: string, actor: Actor | undefined) {
+    if (actor?.isSuperAdmin) return;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isSuperAdmin: true, memberships: { where: { organizationId: { not: orgId } }, select: { organizationId: true }, take: 1 } },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.isSuperAdmin || user.memberships.length) {
+      throw new ForbiddenException('This email already has an IronWatch account in another organization. Ask a super administrator to add it here.');
     }
   }
 

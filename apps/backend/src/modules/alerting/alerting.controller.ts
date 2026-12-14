@@ -25,6 +25,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { Audited } from '../../common/interceptors/bmc-audit.interceptor';
 
 @ApiTags('Alerting')
 @ApiBearerAuth('JWT-auth')
@@ -53,6 +54,7 @@ export class AlertingController {
   @Post('rules')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Create a new alert rule' })
+  @Audited({ action: 'ALERT_RULE_CREATE', resource: 'alert-rule', bodyFields: ['name', 'metric', 'operator', 'condition', 'threshold', 'severity', 'enabled', 'assetId', 'channelIds'] })
   createRule(
     @OrganizationId() orgId: string,
     @Body() dto: CreateAlertRuleDto,
@@ -70,6 +72,7 @@ export class AlertingController {
   @Patch('rules/:id')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Update an alert rule' })
+  @Audited({ action: 'ALERT_RULE_UPDATE', resource: 'alert-rule', idParam: 'id', fieldNames: true })
   updateRule(
     @Param('id') id: string,
     @OrganizationId() orgId: string,
@@ -81,6 +84,7 @@ export class AlertingController {
   @Delete('rules/:id')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Delete an alert rule' })
+  @Audited({ action: 'ALERT_RULE_DELETE', resource: 'alert-rule', idParam: 'id' })
   deleteRule(@Param('id') id: string, @OrganizationId() orgId: string) {
     return this.alertingService.deleteRule(id, orgId);
   }
@@ -121,6 +125,7 @@ export class AlertingController {
   @Post('channels')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Create a notification channel' })
+  @Audited({ action: 'ALERT_CHANNEL_CREATE', resource: 'alert-channel', bodyFields: ['name', 'type'], fieldNames: true })
   createChannel(
     @OrganizationId() orgId: string,
     @Body() dto: CreateChannelDto,
@@ -132,6 +137,7 @@ export class AlertingController {
   @Delete('channels/:id')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Delete a notification channel' })
+  @Audited({ action: 'ALERT_CHANNEL_DELETE', resource: 'alert-channel', idParam: 'id' })
   deleteChannel(@Param('id') id: string, @OrganizationId() orgId: string) {
     return this.alertingService.deleteChannel(id, orgId);
   }

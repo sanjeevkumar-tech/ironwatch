@@ -54,6 +54,33 @@ describe('Inviting people', () => {
     expect(res.userId).toBe('u-existing');
   });
 
+  it('does not let an org admin pull in an account that belongs to another organization (IW-AUD-014)', async () => {
+    const admin = { sub: 'admin-1', isSuperAdmin: false, username: 'orgadmin' };
+    const { prisma, orgs } = setup({ id: 'u-elsewhere' });
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) =>
+      where.email ? { id: 'u-elsewhere' } : { isSuperAdmin: false, memberships: [{ organizationId: 'org-other' }] },
+    );
+    await expect(orgs.inviteMember('org-1', { email: 'victim@other.com', role: 'VIEWER' as any }, admin)).rejects.toThrow('another organization');
+    // ...not by id either
+    await expect(orgs.inviteMember('org-1', { userId: 'u-elsewhere', role: 'VIEWER' as any }, admin)).rejects.toThrow('another organization');
+    expect(prisma.organizationMember.create).not.toHaveBeenCalled();
+  });
+
+  it('does not let an org admin add a super administrator', async () => {
+    const admin = { sub: 'admin-1', isSuperAdmin: false };
+    const { prisma, orgs } = setup({ id: 'u-root' });
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => (where.email ? { id: 'u-root' } : { isSuperAdmin: true, memberships: [] }));
+    await expect(orgs.inviteMember('org-1', { email: 'root@webyne.com', role: 'VIEWER' as any }, admin)).rejects.toThrow('super administrator');
+  });
+
+  it('lets an org admin add back someone whose only organization was this one', async () => {
+    const admin = { sub: 'admin-1', isSuperAdmin: false };
+    const { prisma, orgs } = setup({ id: 'u-former' });
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => (where.email ? { id: 'u-former' } : { isSuperAdmin: false, memberships: [] }));
+    const res: any = await orgs.inviteMember('org-1', { email: 'former@webyne.com', role: 'VIEWER' as any }, admin);
+    expect(res.userId).toBe('u-former');
+  });
+
   it('lets the invited person choose a password once', async () => {
     const { prisma, invites } = setup(null);
     prisma.user.findFirst.mockResolvedValueOnce({ id: 'new-user', email: 'sanjeeb.kumar@webyne.com', memberships: [{ organization: { id: 'org-1', name: 'Webyne' } }] });
