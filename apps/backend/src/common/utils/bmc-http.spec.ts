@@ -132,10 +132,13 @@ describe('bmcLookup', () => {
 
   it('resolves normally when the policy is off (IronWatch inside the management network)', async () => {
     process.env.PRIVATE_BMC_REQUIRES_AGENT = 'false';
-    const r = await lookup('localhost', { family: 4 });
+    // An address literal: what the name "localhost" resolves to depends on the machine's hosts file
+    // (it differed on the CI runner), a literal resolves to itself everywhere
+    const r = await lookup('127.0.0.1', { family: 4 });
     expect(r.err).toBeNull();
     expect(r.address).toBe('127.0.0.1');
-    const all = await lookup('localhost', { all: true, family: 4 });
+    const all = await lookup('127.0.0.1', { all: true, family: 4 });
+    expect(all.err).toBeNull();
     expect(all.address).toEqual([{ address: '127.0.0.1', family: 4 }]);
   });
 });
