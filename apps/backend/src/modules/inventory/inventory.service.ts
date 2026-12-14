@@ -167,7 +167,10 @@ export class InventoryService {
       if (list.length && list.every((m) => Object.keys(m).length > 2)) {
         for (const m of list) {
           const l = link(m);
-          if (l) (paths.add(l), expanded.set(l, m));
+          if (l) {
+            paths.add(l);
+            expanded.set(l, m);
+          }
         }
         return;
       }

@@ -177,7 +177,10 @@ export class IpamService {
     const unknown = [...this.activeIn(c, neigh).keys()].filter((n) => !recorded.has(n) && !seen.has(n) && n !== gw).length;
     let assigned = 0;
     let reserved = 0;
-    for (const a of recorded.values()) a.status === 'RESERVED' ? reserved++ : assigned++;
+    for (const a of recorded.values()) {
+      if (a.status === 'RESERVED') reserved++;
+      else assigned++;
+    }
     const used = assigned + reserved + seenOnly + unknown + (gateway ? 1 : 0);
     return { usable: count, assigned, reserved, seenOnly, unknown, free: Math.max(0, count - used), percent: Math.round((Math.min(used, count) / count) * 1000) / 10 };
   }
