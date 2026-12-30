@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { safeEqual } from '../../common/utils/safe-equal';
 
 export interface KvmSession {
   id: string;
@@ -251,6 +252,6 @@ export class KvmService {
   validateToken(sessionId: string, token: string): boolean {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
-    return session.token === token && session.status === 'ACTIVE' && session.expiresAt > new Date();
+    return safeEqual(session.token, token) && session.status === 'ACTIVE' && session.expiresAt > new Date();
   }
 }

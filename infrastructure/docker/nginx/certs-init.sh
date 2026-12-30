@@ -14,10 +14,10 @@ CN="${TLS_COMMON_NAME:-nexusbmc.local}"
 # Comma-separated subjectAltName entries, e.g. "DNS:nexusbmc.lab,IP:10.0.0.5"
 SAN="${TLS_SAN:-DNS:${CN},DNS:localhost,IP:127.0.0.1}"
 
-openssl req -x509 -nodes -newkey rsa:2048 -days 825 \
+openssl req -x509 -nodes -newkey rsa:2048 -days 397 \
   -keyout "$CERT_DIR/server.key" -out "$CERT_DIR/server.crt" \
   -subj "/CN=${CN}/O=Webyne IronWatch" \
   -addext "subjectAltName=${SAN}" \
   -addext "extendedKeyUsage=serverAuth"
 chmod 600 "$CERT_DIR/server.key"
-echo "[certs] Created self-signed certificate for ${SAN} (valid 825 days)"
+echo "[certs] Created self-signed certificate for ${SAN} (valid 397 days)"

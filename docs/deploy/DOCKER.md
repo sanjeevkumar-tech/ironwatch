@@ -1,7 +1,10 @@
 # Docker guide
 
 Everything runs from `infrastructure/docker/docker-compose.yml` (project name `nexusbmc`).
-Run commands from `infrastructure/docker/` on the server.
+Run commands from `infrastructure/docker/` on the server. Docker Compose is the only supported way to
+run IronWatch: the old Kubernetes manifests and Helm chart were never kept in step and were removed.
+`docker-compose.dev.yml` (developer laptop) and `docker-compose.monitoring.yml` (optional Prometheus and
+Grafana) bind to 127.0.0.1 only; never start the dev file on a server.
 
 ## Services
 

@@ -1,7 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: nexusbmc
-  labels:
-    app.kubernetes.io/name: nexusbmc
-    app.kubernetes.io/managed-by: helm

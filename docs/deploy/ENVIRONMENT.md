@@ -53,10 +53,14 @@ those needs `docker compose build frontend`.
 | `MONITORING_INTERVAL_SECONDS` | `300` | How often every server's BMC is polled. |
 | `METRICS_RETENTION_DAYS` | `30` | Sensor history kept. |
 | `AUDIT_RETENTION_DAYS` | `365` | Audit log rows kept; at least 90, `0` keeps them for ever. Pruned nightly through the database function `prune_audit_logs`; with `DB_APP_USER` set, the API's role cannot change or delete audit rows otherwise. Older rows exist afterwards only in backups (`BACKUP_KEEP_DAYS`), so export first if you must keep them longer. |
+| `SESSION_RETENTION_DAYS` | `30` | Ended or expired sign-in sessions are deleted after this many days (at least 30: the Security page treats an address with a session in the last 30 days as known). |
+| `EVENT_LOG_RETENTION_DAYS` | `180` | Server event history kept; at least 30, `0` keeps it for ever. Status changes, which the monthly uptime report reads, are kept at least 400 days, and each server's newest one always. |
+| `SECURITY_EVENT_RETENTION_DAYS` | `180` | Security events (failed sign-ins, BMC logins, scans) kept, counted from when IronWatch stored them; at least 30, `0` keeps them for ever. |
+| `METRICS_TOKEN` | empty | Prometheus endpoint `/api/v1/metrics` (only inside the Docker network; nginx returns 404 for it). Empty: off in production. Set a long random value and send it as `Authorization: Bearer <token>` from the scraper. |
 | `REDFISH_VERIFY_SSL` | `false` | Most BMCs use self-signed certificates. |
 | `SECURITY_AUTO_BLOCK` | `true` | Block attacking IPs automatically. |
 | `SECURITY_ALLOWLIST` | empty | Office/VPN IPs or CIDRs never blocked. **Add your own IP.** |
-| `SECURITY_IP_LOOKUP` | `true` | Owner/country lookup of attackers via rdap.org. |
+| `SECURITY_IP_LOOKUP` | `true` | Owner/country lookup via rdap.org, a third-party service: it receives the public IP addresses shown on the Security page (attackers, but also the addresses your own team signs in from) and nothing else. Answers are cached. Mention it in your privacy notice, or set `false` to keep the addresses in-house (reverse DNS still works). |
 | `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP_DAYS` | `24` / `14` | Database dumps in `infrastructure/docker/backups`. |
 | `TZ` | `Asia/Kolkata` | Time zone for backup names and alert times. |
 | `LOG_LEVEL` | `info` | `debug` only while troubleshooting. |

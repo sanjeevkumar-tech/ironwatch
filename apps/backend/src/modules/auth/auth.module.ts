@@ -12,7 +12,6 @@ import { LdapService } from './ldap.service';
 import { TokenService } from './token.service';
 
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { LocalStrategy } from './strategies/local.strategy';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AssetActionGuard } from '../../common/access/asset-action.guard';
@@ -45,7 +44,6 @@ import { AuditModule } from '../audit/audit.module';
     LdapService,
     TokenService,
     JwtStrategy,
-    LocalStrategy,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
