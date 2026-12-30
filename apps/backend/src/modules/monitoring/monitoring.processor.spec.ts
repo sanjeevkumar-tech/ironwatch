@@ -1,4 +1,4 @@
-import { describeFault, nextStatus } from './monitoring.processor';
+import { MonitoringProcessor, describeFault, nextStatus } from './monitoring.processor';
 
 describe('status after a health check', () => {
   const now = Date.parse('2026-10-31T15:16:46Z');
@@ -43,5 +43,16 @@ describe('status after a health check', () => {
   it('maintenance is never changed by a check', () => {
     expect(nextStatus({ previous: 'MAINTENANCE', reachable: true, critical: false, lastSeenAt: null, graceMs: grace, now })).toBe('MAINTENANCE');
     expect(nextStatus({ previous: 'MAINTENANCE', reachable: false, critical: false, lastSeenAt: null, graceMs: grace, now })).toBe('MAINTENANCE');
+  });
+});
+
+describe('chassis without a management address', () => {
+  it('is not polled, so it is never marked offline (its nodes are polled one by one)', async () => {
+    const prisma = { asset: { findUnique: jest.fn().mockResolvedValue({ id: 'ch', assetType: 'BLADE_CHASSIS', ipAddress: null, ipmiAddress: null, hostname: 'Supermicro chassis R1R2 U15-18' }), update: jest.fn() } };
+    const credentials = { findByAsset: jest.fn() };
+    const p = new MonitoringProcessor(prisma as never, credentials as never, ...(Array(8).fill({}) as []));
+    await expect(p.collect({ data: { assetId: 'ch' } } as never)).resolves.toEqual({ skipped: 'chassis without a management address' });
+    expect(credentials.findByAsset).not.toHaveBeenCalled();
+    expect(prisma.asset.update).not.toHaveBeenCalled();
   });
 });

@@ -54,6 +54,16 @@ export interface RackAsset {
   heightU: number | null;
   customer: string | null;
   powerW: number | null;
+  /** A multi-node or blade chassis: its nodes by slot */
+  nodes?: ChassisNode[];
+}
+
+export interface ChassisNode {
+  id: string;
+  hostname: string | null;
+  status: string;
+  slot: string | null;
+  powerW: number | null;
 }
 
 export const errText = (e: unknown) => {

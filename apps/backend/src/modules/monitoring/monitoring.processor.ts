@@ -141,6 +141,9 @@ export class MonitoringProcessor extends WorkerHost {
       include: { proxmoxNodeData: true },
     });
     if (!asset) return { skipped: 'asset not found' };
+    // A multi-node / blade chassis with no management address of its own has nothing to poll; its nodes are
+    // polled one by one and the rack views show it with their status. Polling it would only mark it OFFLINE.
+    if (asset.assetType === 'BLADE_CHASSIS' && !bmcHostOf(asset) && !asset.ipAddress?.trim()) return { skipped: 'chassis without a management address' };
 
     const creds = await this.credentialsService.findByAsset(asset.id);
     const hasRedfish = creds.some((c) => c.type === 'REDFISH');

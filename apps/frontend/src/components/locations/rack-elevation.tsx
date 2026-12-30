@@ -51,7 +51,10 @@ export function RackElevation({ data }: { data: Elevation }) {
           <div className="grid" style={{ gridTemplateColumns: '28px 1fr 28px' }}>
             <Rail heightU={h} />
             <div className="relative border-x border-slate-700/80 bg-[repeating-linear-gradient(to_bottom,transparent_0,transparent_21px,rgba(148,163,184,0.12)_21px,rgba(148,163,184,0.12)_22px)]" style={{ height: h * U_PX }}>
-              {blocks.map((b) => (
+              {blocks.map((b) =>
+                b.asset.nodes?.length ? (
+                  <ChassisBlock key={b.asset.id} b={b} />
+                ) : (
                 <Link
                   key={b.asset.id}
                   href={`/assets/${b.asset.id}`}
@@ -69,7 +72,8 @@ export function RackElevation({ data }: { data: Elevation }) {
                   {b.asset.powerW != null && <span className="shrink-0 tabular-nums text-[10px] text-amber-300">{Math.round(b.asset.powerW)} W</span>}
                   {(b.conflict || b.outside) && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400" />}
                 </Link>
-              ))}
+                ),
+              )}
             </div>
             <Rail heightU={h} />
           </div>
@@ -106,6 +110,48 @@ export function RackElevation({ data }: { data: Elevation }) {
         )}
         {data.rack.notes && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{data.rack.notes}</p>}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A multi-node or blade chassis: the enclosure as one block, its nodes as small bays inside it (by slot), each
+ * coloured by its own status and opening its own page.
+ */
+function ChassisBlock({ b }: { b: { asset: RackAsset; bottom: number; units: number; conflict: boolean; top: number; unitsShown: number; outside: boolean } }) {
+  const nodes = b.asset.nodes ?? [];
+  const rows = b.unitsShown >= 2 ? 2 : 1;
+  const cols = Math.max(1, Math.ceil(Math.max(nodes.length, ...nodes.map((n) => Number(n.slot) || 0)) / rows));
+  return (
+    <div
+      className={cn('absolute inset-x-1 flex flex-col overflow-hidden rounded-md border px-1.5 py-1 text-xs', TONE[b.asset.status] ?? TONE.OFFLINE, (b.conflict || b.outside) && 'ring-2 ring-red-500')}
+      style={{ top: (b.outside ? 0 : b.top - 1) * U_PX + 1, height: b.unitsShown * U_PX - 2 }}
+    >
+      <Link href={`/assets/${b.asset.id}`} className="flex min-w-0 items-center gap-1.5 hover:underline" title={`${b.asset.hostname ?? 'Chassis'} · U${b.bottom}${b.units > 1 ? `-${b.bottom + b.units - 1}` : ''} · ${nodes.length} nodes`}>
+        <span className={cn('h-2 w-2 shrink-0 rounded-full', DOT[b.asset.status] ?? DOT.OFFLINE)} />
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{b.asset.hostname ?? 'Chassis'}</span>
+        <span className="shrink-0 text-[10px] text-muted-foreground">{nodes.length} nodes</span>
+      </Link>
+      {b.unitsShown >= 2 && (
+        <div className="mt-0.5 grid min-h-0 flex-1 gap-0.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
+          {nodes.map((n, i) => {
+            // Each node in its own slot (slot 5 stays in place when 3 and 4 are empty)
+            const k = (Number(n.slot) || 0) > 0 ? Number(n.slot) : i + 1;
+            return (
+            <Link
+              key={n.id}
+              href={`/assets/${n.id}`}
+              style={{ gridColumn: ((k - 1) % cols) + 1, gridRow: Math.min(rows, Math.floor((k - 1) / cols) + 1) }}
+              title={`Slot ${n.slot ?? '?'} · ${n.hostname ?? 'node'} · ${n.status.toLowerCase()}${n.powerW != null ? ` · ${Math.round(n.powerW)} W` : ''}`}
+              className={cn('flex min-w-0 items-center justify-center gap-1 rounded border text-[9px] font-semibold tabular-nums text-foreground', TONE[n.status] ?? TONE.OFFLINE)}
+            >
+              <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', DOT[n.status] ?? DOT.OFFLINE)} />
+              {n.slot ?? '?'}
+            </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

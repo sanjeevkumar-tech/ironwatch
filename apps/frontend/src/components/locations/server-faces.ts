@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * data center without image files. One texture per look and height, shared by every device that uses it.
  */
 
-export type FaceStyle = 'hpe' | 'dell' | 'supermicro' | 'gpu' | 'lenovo' | 'dgx' | 'switch' | 'generic';
+export type FaceStyle = 'hpe' | 'dell' | 'supermicro' | 'gpu' | 'lenovo' | 'dgx' | 'switch' | 'generic' | 'sled' | 'blank';
 
 export function faceStyle(model: string, type: string): FaceStyle {
   const m = model.toLowerCase();
@@ -202,6 +202,23 @@ function drawFace(ctx: CanvasRenderingContext2D, style: FaceStyle, units: number
       }
       ctx.fillStyle = '#2b2e33';
       ctx.fillRect(inner.x + inner.w * 0.86, inner.y + 4, inner.w * 0.12, inner.h - 8);
+      break;
+    }
+    case 'sled': {
+      // One node of a multi-node chassis: drive trays on top, a pull handle and vents below
+      metal(ctx, 0, 0, FACE_W, h, '#a9aeb5', '#7f858c');
+      bays(ctx, 30, 4, FACE_W - 60, h * 0.5, 3, 1, '#565c63', r, false);
+      honeycomb(ctx, 30, h * 0.58, FACE_W * 0.6, h * 0.36, '#3a3e43', '#16181a', 5);
+      ctx.fillStyle = '#2a2d31';
+      ctx.fillRect(FACE_W * 0.72, h * 0.62, FACE_W * 0.22, h * 0.26);
+      break;
+    }
+    case 'blank': {
+      // An empty enclosure front (chassis frame or an empty slot)
+      metal(ctx, 0, 0, FACE_W, h, '#2e3135', '#1c1e21');
+      ears(ctx, h, '#26282c');
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      for (let x = 40; x < FACE_W - 40; x += 14) ctx.fillRect(x, 6, 6, h - 12);
       break;
     }
     default: {

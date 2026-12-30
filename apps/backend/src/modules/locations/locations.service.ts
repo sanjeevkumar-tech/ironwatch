@@ -8,6 +8,12 @@ import { amps, layout } from './rack-layout';
 type Actor = { sub: string };
 const DOWN = new Set(['OFFLINE', 'CRITICAL']);
 const key = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+/** Worst first: the status a chassis without its own address shows for its nodes. */
+const SEVERITY = ['CRITICAL', 'OFFLINE', 'DEGRADED', 'MAINTENANCE', 'ONLINE', 'UNKNOWN'];
+const slotOrder = (s: string | null) => {
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 999;
+};
 
 export interface LocationInput {
   name?: string;
@@ -31,6 +37,8 @@ const ASSET_FIELDS = {
   id: true,
   hostname: true,
   ipAddress: true,
+  ipmiAddress: true,
+  slot: true,
   status: true,
   assetType: true,
   vendor: true,
@@ -69,6 +77,22 @@ export class LocationsService {
   /** Blades sit in their chassis and take no rack units of their own. */
   private racked<T extends { parentId: string | null }>(rows: T[]) {
     return rows.filter((a) => !a.parentId);
+  }
+
+  /**
+   * Nodes of every chassis among the rows, by slot. A chassis with no management address of its own takes the
+   * worst status of its nodes, so a failed node shows on the rack (multi-node Supermicro chassis, blade enclosures).
+   */
+  private chassisNodes(rows: AssetRow[]) {
+    const nodes = new Map<string, AssetRow[]>();
+    for (const a of rows) if (a.parentId) nodes.set(a.parentId, [...(nodes.get(a.parentId) ?? []), a]);
+    for (const list of nodes.values()) list.sort((x, y) => slotOrder(x.slot) - slotOrder(y.slot) || (x.slot ?? '').localeCompare(y.slot ?? ''));
+    const statusOf = (a: AssetRow) => {
+      const kids = nodes.get(a.id);
+      if (!kids?.length || a.ipAddress?.trim() || a.ipmiAddress?.trim()) return a.status;
+      return SEVERITY.find((s) => kids.some((k) => k.status === s)) ?? a.status;
+    };
+    return { nodes, statusOf };
   }
 
   /** Latest power reading (watts) of each server within the last 30 minutes. */
@@ -173,7 +197,15 @@ export class LocationsService {
     const here = await this.assets(orgId, { datacenter: { equals: l.name, mode: 'insensitive' } });
     const ids = here.map((a) => a.id);
     const [watts, temps] = await Promise.all([this.watts(ids), this.inletTemps(ids)]);
-    const view = (a: AssetRow) => ({ id: a.id, hostname: a.hostname ?? a.ipAddress, status: a.status, type: a.assetType, model: [a.vendor, a.model].filter(Boolean).join(' '), customer: a.customer?.name ?? null, powerW: watts.get(a.id) ?? null, inletC: temps.get(a.id) ?? null });
+    const { nodes, statusOf } = this.chassisNodes(here);
+    const base = (a: AssetRow) => ({ id: a.id, hostname: a.hostname ?? a.ipmiAddress ?? a.ipAddress, status: a.status, type: a.assetType, model: [a.vendor, a.model].filter(Boolean).join(' '), customer: a.customer?.name ?? null, powerW: watts.get(a.id) ?? null, inletC: temps.get(a.id) ?? null });
+    const view = (a: AssetRow) => {
+      const kids = nodes.get(a.id);
+      const own = base(a);
+      // A chassis draws no power of its own in the readings: show what its nodes draw
+      const nodeW = kids?.reduce((sum, k) => sum + (watts.get(k.id) ?? 0), 0);
+      return { ...own, status: statusOf(a), ...(kids?.length && { powerW: own.powerW ?? (nodeW || null), nodes: kids.map((k) => ({ ...base(k), slot: k.slot })) }) };
+    };
     return {
       id: l.id,
       name: l.name,
@@ -199,7 +231,17 @@ export class LocationsService {
     const inRack = await this.assets(orgId, { datacenter: { equals: r.location.name, mode: 'insensitive' }, rack: { equals: r.name, mode: 'insensitive' } });
     const watts = await this.watts(inRack.map((a) => a.id));
     const lay = layout(this.racked(inRack), r.heightU);
-    const view = (a: AssetRow) => ({ ...a, customer: a.customer?.name ?? null, powerW: watts.get(a.id) ?? null });
+    const { nodes, statusOf } = this.chassisNodes(inRack);
+    const view = (a: AssetRow) => {
+      const kids = nodes.get(a.id);
+      return {
+        ...a,
+        status: statusOf(a),
+        customer: a.customer?.name ?? null,
+        powerW: watts.get(a.id) ?? null,
+        ...(kids?.length && { nodes: kids.map((k) => ({ id: k.id, hostname: k.hostname ?? k.ipmiAddress ?? k.ipAddress, status: k.status, slot: k.slot, powerW: watts.get(k.id) ?? null })) }),
+      };
+    };
     return {
       rack: { id: r.id, name: r.name, room: r.room, heightU: r.heightU, powerCapacityKw: r.powerCapacityKw, notes: r.notes, location: r.location },
       usedU: lay.usedU,

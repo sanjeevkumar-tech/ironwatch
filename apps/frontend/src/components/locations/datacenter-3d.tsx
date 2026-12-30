@@ -23,6 +23,8 @@ export interface SceneDevice {
   bottom?: number;
   units?: number;
   conflict?: boolean;
+  /** A multi-node or blade chassis: its nodes by slot */
+  nodes?: Array<SceneDevice & { slot: string | null }>;
 }
 export interface SceneRack {
   id: string;
@@ -208,13 +210,42 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
           const units = Math.max(1, Math.min(d.units, rack.heightU - d.bottom + 1));
           const bh = units * U - 0.002;
           const y = PLINTH + (d.bottom - 1) * U + bh / 2 + 0.001;
-          const style = faceStyle(d.model ?? '', d.type ?? '');
+          const style: FaceStyle = d.nodes?.length ? 'blank' : faceStyle(d.model ?? '', d.type ?? '');
           // Body: the front face carries the maker-style texture (+z is the 5th material)
           const front = faceMat(style, units);
           const body = box(MOUNT_W - 0.002, bh, DEVICE_D, [deviceSide, deviceSide, deviceSide, deviceSide, front, deviceSide], 0, y, FRONT_Z - DEVICE_D / 2, g);
           body.userData = { device: d, rack: rack.name };
           pickables.push(body);
           bodies.set(body.userData, body);
+          // A chassis: one sled per slot across its front, each with its own light, opening its own node
+          if (d.nodes?.length) {
+            const slots = Math.max(d.nodes.length, ...d.nodes.map((n) => Number(n.slot) || 0));
+            const rows = units >= 2 ? 2 : 1;
+            const cols = Math.ceil(slots / rows);
+            const sw = (MOUNT_W - 0.05) / cols;
+            const sh = (bh - 0.01) / rows;
+            const bySlot = new Map(d.nodes.map((n, i) => [Number(n.slot) || i + 1, n]));
+            for (let k = 1; k <= slots; k++) {
+              const n = bySlot.get(k);
+              const col = (k - 1) % cols;
+              const rowIx = Math.floor((k - 1) / cols);
+              const sx = -MOUNT_W / 2 + 0.03 + sw * (col + 0.5);
+              const sy = y + bh / 2 - 0.005 - sh * (rowIx + 0.5);
+              const sled = box(sw - 0.004, sh - 0.004, 0.006, [deviceSide, deviceSide, deviceSide, deviceSide, faceMat(n ? 'sled' : 'blank', 1), deviceSide], sx, sy, FRONT_Z + 0.003, g);
+              if (!n) continue;
+              sled.userData = { device: n, rack: rack.name };
+              pickables.push(sled);
+              bodies.set(sled.userData, sled);
+              const nodeLed = box(0.007, 0.007, 0.004, track(new THREE.MeshStandardMaterial({ color: 0x000000, emissive: colorFor(n, 'status', maxW), emissiveIntensity: 2.2 })), sx - sw / 2 + 0.012, sy + sh / 2 - 0.01, FRONT_Z + 0.008, g);
+              nodeLed.userData = sled.userData;
+              pickables.push(nodeLed);
+              lights.push({ mesh: nodeLed, device: n });
+              const nodeTint = box(sw - 0.008, sh - 0.008, 0.002, track(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.38, depthWrite: false })), sx, sy, FRONT_Z + 0.0075, g);
+              nodeTint.visible = false;
+              nodeTint.userData = sled.userData;
+              overlays.push({ mesh: nodeTint, device: n });
+            }
+          }
           // Status light near the left ear and a thin strip on the ear itself
           const ledMat = track(new THREE.MeshStandardMaterial({ color: 0x000000, emissive: colorFor(d, 'status', maxW), emissiveIntensity: 2.2 }));
           const led = box(0.008, 0.008, 0.004, ledMat, -MOUNT_W / 2 + 0.034, y + bh / 2 - 0.012, FRONT_Z + 0.003, g);
@@ -425,6 +456,8 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
           <p className="font-semibold text-cyan-50">{hover.d.hostname}</p>
           <p className="text-cyan-100/60">
             Rack {hover.rack}
+            {(hover.d as { slot?: string | null }).slot ? ` · slot ${(hover.d as { slot?: string | null }).slot}` : ''}
+            {hover.d.nodes?.length ? ` · ${hover.d.nodes.length} nodes` : ''}
             {hover.d.bottom ? ` · U${hover.d.bottom}${(hover.d.units ?? 1) > 1 ? `–${hover.d.bottom + (hover.d.units ?? 1) - 1}` : ''}` : ''}
           </p>
           {hover.d.model && <p className="text-cyan-100/60">{hover.d.model}</p>}
