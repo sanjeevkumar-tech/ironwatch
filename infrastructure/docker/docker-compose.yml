@@ -64,7 +64,9 @@ services:
     container_name: nexusbmc-redis
     <<: *hardened
     # Root entrypoint chowns /data, then runs as the redis user
-    cap_add: [CHOWN, SETGID, SETUID]
+    # DAC_OVERRIDE/FOWNER: the entrypoint (root) must read the existing redis-owned data dir and replace
+    # /tmp/redis-auth.conf from an earlier start; without them redis restarts forever on an existing volume
+    cap_add: [CHOWN, SETGID, SETUID, DAC_OVERRIDE, FOWNER]
     pids_limit: 64
     mem_limit: 768m
     restart: unless-stopped
