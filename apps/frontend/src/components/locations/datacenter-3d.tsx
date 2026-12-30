@@ -7,7 +7,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { cn } from '@/lib/utils';
+import { disposeFaces, faceStyle, faceTexture, floorTexture, railTexture, rackTag, type FaceStyle } from './server-faces';
 
 export interface SceneDevice {
   id: string;
@@ -39,12 +41,16 @@ export interface Scene {
 
 type Mode = 'status' | 'temperature' | 'power';
 
-// Real-world proportions (metres): 1U = 44.45 mm, 600 mm wide, 1 m deep racks
+// Real-world proportions (metres): 1U = 44.45 mm, 600 mm wide, 1 m deep racks, 19" (482.6 mm) mounting width
 const U = 0.04445;
 const RACK_W = 0.6;
 const RACK_D = 1.0;
-const GAP = 0.08;
-const AISLE = 1.4;
+const GAP = 0.012;
+const AISLE = 1.8;
+const MOUNT_W = 0.4826;
+const PLINTH = 0.07;
+const FRONT_Z = RACK_D / 2 - 0.07;
+const DEVICE_D = 0.72;
 
 const STATUS_COLOR: Record<string, string> = {
   ONLINE: '#22e3a0',
@@ -68,29 +74,11 @@ function colorFor(d: SceneDevice, mode: Mode, maxW: number) {
   return new THREE.Color(STATUS_COLOR[d.status] ?? STATUS_COLOR.UNKNOWN);
 }
 
-/** A text label drawn on a canvas, always facing the camera. */
-function label(text: string, color = '#7dd3fc') {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-  ctx.font = '600 30px "Segoe UI", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = color;
-  ctx.fillText(text, 128, 32);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  sprite.scale.set(0.8, 0.2, 1);
-  return sprite;
-}
-
 /**
- * The location as a 3D room: racks in rows by hall, every server a lit block at its U position, coloured by
- * status, intake temperature or power. Drag to turn, scroll to zoom, click a server to open it.
+ * The location as a 3D room of real-looking racks: open steel frames with green side panels on a perforated
+ * raised floor, every server at its U position with a front panel in its maker's style, a status light and a
+ * status strip on its rack ear (coloured by status, intake temperature or power). Drag to turn, Ctrl + scroll to
+ * zoom, click a server to open it.
  */
 export function Datacenter3D({ scene, className }: { scene: Scene; className?: string }) {
   const router = useRouter();
@@ -112,23 +100,34 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
     const width = el.clientWidth;
     const height = el.clientHeight;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: !lite, alpha: true, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(lite ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     el.appendChild(renderer.domElement);
+    const aniso = renderer.capabilities.getMaxAnisotropy();
 
     const world = new THREE.Scene();
-    world.fog = new THREE.FogExp2(0x050a18, 0.06);
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.05, 200);
+    world.background = new THREE.Color(0x020304);
+    world.fog = new THREE.Fog(0x020304, 9, 26);
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.05, 200);
+    // A neutral room reflected in the metal, so steel and bezels read as metal instead of black
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    world.environment = envMap;
+    world.environmentIntensity = 0.45;
 
-    world.add(new THREE.HemisphereLight(0x8fd8ff, 0x0b1020, 0.9));
-    const cyan = new THREE.PointLight(0x22d3ee, 18, 30);
-    cyan.position.set(-4, 5, 4);
-    const violet = new THREE.PointLight(0xa78bfa, 14, 30);
-    violet.position.set(5, 4, -4);
-    world.add(cyan, violet);
+    // Neutral data-hall lighting: soft fill plus a key light from the front aisle
+    world.add(new THREE.HemisphereLight(0xf2f6ff, 0x1a1c20, 1.1));
+    world.add(new THREE.AmbientLight(0xffffff, 0.35));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(1.5, 4.5, 6);
+    world.add(key);
+    const rim = new THREE.DirectionalLight(0xcfe3ff, 0.6);
+    rim.position.set(-4, 3, -5);
+    world.add(rim);
 
     // Layout: one row per hall, racks side by side, cold aisle between rows
     const rows = new Map<string, SceneRack[]>();
@@ -136,115 +135,164 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
     const rowList = [...rows.values()];
     const longest = Math.max(1, ...rowList.map((r) => r.length));
     const totalW = longest * (RACK_W + GAP);
-    const totalD = rowList.length * (RACK_D + AISLE);
+    const totalD = rowList.length * (RACK_D + AISLE) - AISLE;
+    const tallest = Math.max(42, ...scene.racks.map((r) => r.heightU)) * U + PLINTH + 0.1;
     const maxW = Math.max(1, ...scene.racks.flatMap((r) => r.devices.map((d) => d.powerW ?? 0)));
 
-    // Floor: glowing grid and a soft pool of light
-    const span = Math.max(totalW, totalD) + 6;
-    const grid = new THREE.GridHelper(span, Math.round(span / 0.6), 0x22d3ee, 0x0e3a52);
-    (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.35;
-    world.add(grid);
-    const pool = new THREE.Mesh(
-      new THREE.CircleGeometry(span / 2, 64),
-      new THREE.MeshBasicMaterial({ color: 0x0891b2, transparent: true, opacity: 0.08, depthWrite: false }),
-    );
-    pool.rotation.x = -Math.PI / 2;
-    pool.position.y = 0.002;
-    world.add(pool);
-
-    const pickables: THREE.Mesh[] = [];
-    const leds: Array<{ mesh: THREE.Mesh; device: SceneDevice }> = [];
     const disposables: Array<{ dispose: () => void }> = [];
     const track = <T extends { dispose: () => void }>(x: T) => (disposables.push(x), x);
 
-    const frameMat = track(new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 }));
-    const shellMat = track(new THREE.MeshPhysicalMaterial({ color: 0x0b1424, transparent: true, opacity: 0.35, roughness: 0.4, metalness: 0.6, transmission: 0.2 }));
-    const bodyMat = track(new THREE.MeshStandardMaterial({ color: 0x111a2b, roughness: 0.45, metalness: 0.8 }));
+    // Perforated raised floor, 600 mm tiles
+    const span = Math.max(totalW, totalD) + 60;
+    const floorTex = track(floorTexture(aniso));
+    floorTex.repeat.set(span / 0.6, span / 0.6);
+    const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(span, span)), track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8, metalness: 0.1, color: 0xb8bcc2 })));
+    floor.rotation.x = -Math.PI / 2;
+    world.add(floor);
+
+    const steel = track(new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.55, metalness: 0.75 }));
+    const panel = track(new THREE.MeshStandardMaterial({ color: 0x4cc94c, roughness: 0.5, metalness: 0.15, emissive: 0x0f3a10, emissiveIntensity: 0.5 }));
+    const backPanel = track(new THREE.MeshStandardMaterial({ color: 0x07080a, roughness: 0.9, metalness: 0.3 }));
+    const railTex = track(railTexture());
+    const deviceSide = track(new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.6, metalness: 0.7 }));
+    const faceMats = new Map<string, THREE.MeshStandardMaterial>();
+    const faceMat = (style: FaceStyle, units: number) => {
+      const k = `${style}|${units}`;
+      if (!faceMats.has(k)) faceMats.set(k, track(new THREE.MeshStandardMaterial({ map: faceTexture(style, units, aniso), roughness: 0.5, metalness: 0.3 })));
+      return faceMats.get(k)!;
+    };
+
+    const pickables: THREE.Object3D[] = [];
+    const bodies = new Map<object, THREE.Mesh>();
+    const lights: Array<{ mesh: THREE.Mesh; device: SceneDevice }> = [];
+    const overlays: Array<{ mesh: THREE.Mesh; device: SceneDevice }> = [];
+    const tags = new Map<string, { sprite: THREE.Sprite; name: string }>();
+
+    const box = (w: number, h: number, d: number, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number, parent: THREE.Object3D) => {
+      const m = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), mat);
+      m.position.set(x, y, z);
+      parent.add(m);
+      return m;
+    };
 
     rowList.forEach((row, ri) => {
       const z = ri * (RACK_D + AISLE) - totalD / 2 + RACK_D / 2;
       row.forEach((rack, ci) => {
         const x = ci * (RACK_W + GAP) - totalW / 2 + RACK_W / 2;
-        const h = rack.heightU * U + 0.12;
-        const group = new THREE.Group();
-        group.position.set(x, 0, z);
+        const h = rack.heightU * U + PLINTH + 0.1;
+        const g = new THREE.Group();
+        g.position.set(x, 0, z);
 
-        const shellGeo = track(new THREE.BoxGeometry(RACK_W, h, RACK_D));
-        const shell = new THREE.Mesh(shellGeo, shellMat);
-        shell.position.y = h / 2;
-        group.add(shell);
-        const edges = new THREE.LineSegments(track(new THREE.EdgesGeometry(shellGeo)), frameMat);
-        edges.position.y = h / 2;
-        group.add(edges);
+        // Frame: four posts, top cap, plinth; green side panels; dark back
+        const post = 0.035;
+        for (const px of [-RACK_W / 2 + post / 2, RACK_W / 2 - post / 2]) for (const pz of [-RACK_D / 2 + post / 2, RACK_D / 2 - post / 2]) box(post, h, post, steel, px, h / 2, pz, g);
+        box(RACK_W, 0.045, RACK_D, steel, 0, h - 0.0225, 0, g);
+        box(RACK_W, PLINTH, RACK_D, steel, 0, PLINTH / 2, 0, g);
+        for (const sx of [-1, 1]) box(0.008, h - 0.12, RACK_D - post * 2, panel, sx * (RACK_W / 2 - 0.012), h / 2, 0, g);
+        box(RACK_W - 0.04, h - 0.12, 0.01, backPanel, 0, h / 2, -RACK_D / 2 + 0.03, g);
+        // Front 19" mounting rails with square holes, one hole set per U
+        const railMat = track(new THREE.MeshStandardMaterial({ map: railTex.clone(), roughness: 0.6, metalness: 0.6 }));
+        railMat.map!.repeat.set(1, rack.heightU);
+        railMat.map!.needsUpdate = true;
+        track(railMat.map!);
+        for (const sx of [-1, 1]) box(0.018, rack.heightU * U, 0.012, railMat, sx * (MOUNT_W / 2 + 0.006), PLINTH + (rack.heightU * U) / 2, FRONT_Z + 0.004, g);
 
-        const tag = label(rack.name);
-        tag.position.set(0, h + 0.18, 0);
-        disposables.push(tag.material, (tag.material as THREE.SpriteMaterial).map!);
-        group.add(tag);
+        const tagTex = track(rackTag(rack.name));
+        const tag = new THREE.Sprite(track(new THREE.SpriteMaterial({ map: tagTex, depthWrite: false })));
+        tag.scale.set(0.36, 0.158, 1);
+        tag.position.set(0, h + 0.12, RACK_D / 2 - 0.05);
+        g.add(tag);
+        tags.set(rack.name, { sprite: tag, name: rack.name });
 
         for (const d of rack.devices) {
           const units = Math.max(1, Math.min(d.units, rack.heightU - d.bottom + 1));
-          const bh = units * U - 0.004;
-          const y = 0.06 + (d.bottom - 1) * U + bh / 2;
-          const body = new THREE.Mesh(track(new THREE.BoxGeometry(RACK_W - 0.06, bh, RACK_D - 0.08)), bodyMat);
-          body.position.set(0, y, 0);
+          const bh = units * U - 0.002;
+          const y = PLINTH + (d.bottom - 1) * U + bh / 2 + 0.001;
+          const style = faceStyle(d.model ?? '', d.type ?? '');
+          // Body: the front face carries the maker-style texture (+z is the 5th material)
+          const front = faceMat(style, units);
+          const body = box(MOUNT_W - 0.002, bh, DEVICE_D, [deviceSide, deviceSide, deviceSide, deviceSide, front, deviceSide], 0, y, FRONT_Z - DEVICE_D / 2, g);
           body.userData = { device: d, rack: rack.name };
           pickables.push(body);
-          group.add(body);
-          // Front LED strip: the coloured face
-          const ledMat = track(new THREE.MeshStandardMaterial({ color: 0x000000, emissive: colorFor(d, 'status', maxW), emissiveIntensity: 1.6 }));
-          const led = new THREE.Mesh(track(new THREE.BoxGeometry(RACK_W - 0.1, Math.max(0.008, bh * 0.55), 0.01)), ledMat);
-          led.position.set(0, y, (RACK_D - 0.08) / 2 + 0.006);
-          led.userData = body.userData;
-          pickables.push(led);
-          leds.push({ mesh: led, device: d });
-          group.add(led);
+          bodies.set(body.userData, body);
+          // Status light near the left ear and a thin strip on the ear itself
+          const ledMat = track(new THREE.MeshStandardMaterial({ color: 0x000000, emissive: colorFor(d, 'status', maxW), emissiveIntensity: 2.2 }));
+          const led = box(0.008, 0.008, 0.004, ledMat, -MOUNT_W / 2 + 0.034, y + bh / 2 - 0.012, FRONT_Z + 0.003, g);
+          const strip = box(0.006, Math.max(0.01, bh - 0.012), 0.004, ledMat, -MOUNT_W / 2 + 0.006, y, FRONT_Z + 0.003, g);
+          led.userData = strip.userData = body.userData;
+          pickables.push(led, strip);
+          lights.push({ mesh: led, device: d });
+          // Heat-map tint over the face, shown only in the temperature and power views
+          const tint = box(MOUNT_W - 0.03, bh - 0.004, 0.002, track(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.38, depthWrite: false })), 0.01, y, FRONT_Z + 0.002, g);
+          tint.visible = false;
+          tint.userData = body.userData;
+          overlays.push({ mesh: tint, device: d });
           if (d.conflict) {
             const warn = new THREE.LineSegments(track(new THREE.EdgesGeometry(body.geometry)), track(new THREE.LineBasicMaterial({ color: 0xff3b5c })));
             warn.position.copy(body.position);
-            group.add(warn);
+            g.add(warn);
           }
         }
-        world.add(group);
+        world.add(g);
       });
     });
 
     recolor.current = () => {
-      for (const { mesh, device } of leds) (mesh.material as THREE.MeshStandardMaterial).emissive = colorFor(device, modeRef.current, maxW);
+      const m = modeRef.current;
+      for (const { mesh, device } of lights) (mesh.material as THREE.MeshStandardMaterial).emissive = colorFor(device, m, maxW);
+      for (const { mesh, device } of overlays) {
+        mesh.visible = m !== 'status';
+        if (mesh.visible) (mesh.material as THREE.MeshBasicMaterial).color = colorFor(device, m, maxW);
+      }
     };
     recolor.current();
 
-    // Camera: a three-quarter view from the front that just fits the room
-    const sphere = 0.5 * Math.hypot(totalW, totalD, 2.2);
-    const radius = Math.max(2.6, (sphere / Math.sin((camera.fov * Math.PI) / 360)) * 0.8);
-    camera.position.set(radius * 0.55, radius * 0.45, radius * 0.75);
+    // Camera: straight at the front of the room, like standing in the cold aisle, just fitting every rack
+    const vFov = (camera.fov * Math.PI) / 180;
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+    const fitW = (totalW / 2 + 0.3) / Math.tan(hFov / 2);
+    const fitH = (tallest / 2 + 0.35) / Math.tan(vFov / 2);
+    const dist = Math.max(2.4, fitW, fitH) + totalD / 2;
+    camera.position.set(0, tallest * 0.55, dist);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.9, 0);
+    controls.target.set(0, tallest * 0.48, 0);
     controls.enableDamping = true;
     // The page scrolls normally; Ctrl / ⌘ + scroll zooms the room
     controls.enableZoom = false;
     const zoomKey = (e: KeyboardEvent) => (controls.enableZoom = e.ctrlKey || e.metaKey);
     window.addEventListener('keydown', zoomKey);
     window.addEventListener('keyup', zoomKey);
-    controls.maxPolarAngle = Math.PI * 0.49;
-    controls.minDistance = 1.2;
-    controls.maxDistance = radius * 3;
-    controls.autoRotate = !lite;
-    controls.autoRotateSpeed = 0.6;
-    controls.addEventListener('start', () => (controls.autoRotate = false));
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.minDistance = 0.6;
+    controls.maxDistance = dist * 2.5;
 
     let composer: EffectComposer | null = null;
     if (!lite) {
       composer = new EffectComposer(renderer);
       composer.addPass(new RenderPass(world, camera));
-      composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.9, 0.55, 0.25));
+      // Only the small status lights are bright enough to glow
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.55, 0.3, 0.92));
     }
 
-    // Hover and click
+    // Hover outline, click to open
+    const outline = new THREE.LineSegments(track(new THREE.EdgesGeometry(track(new THREE.BoxGeometry(1, 1, 1)))), track(new THREE.LineBasicMaterial({ color: 0x3b82f6 })));
+    outline.visible = false;
+    world.add(outline);
     const ray = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let hovered: THREE.Mesh | null = null;
+    let activeTag: string | null = null;
+    const setTag = (name: string | null) => {
+      if (name === activeTag) return;
+      for (const n of [activeTag, name]) {
+        const t = n ? tags.get(n) : undefined;
+        if (!t) continue;
+        const mat = t.sprite.material as THREE.SpriteMaterial;
+        mat.map?.dispose();
+        mat.map = rackTag(t.name, n === name);
+        mat.needsUpdate = true;
+      }
+      activeTag = name;
+    };
     const pick = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
@@ -253,13 +301,19 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
     };
     const onMove = (e: PointerEvent) => {
       const { hit, rect } = pick(e);
-      if (hovered && hovered !== hit) hovered.scale.set(1, 1, 1);
-      hovered = hit ?? null;
       renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
       if (hit) {
-        hit.scale.set(1.02, 1.15, 1.02);
+        const b = new THREE.Box3().setFromObject(bodies.get(hit.userData) ?? hit);
+        b.getCenter(outline.position);
+        b.getSize(outline.scale).addScalar(0.006);
+        outline.visible = true;
+        setTag(hit.userData.rack);
         setHover({ d: hit.userData.device, rack: hit.userData.rack, x: e.clientX - rect.left, y: e.clientY - rect.top });
-      } else setHover(null);
+      } else {
+        outline.visible = false;
+        setTag(null);
+        setHover(null);
+      }
     };
     let downAt = { x: 0, y: 0 };
     const onDown = (e: PointerEvent) => (downAt = { x: e.clientX, y: e.clientY });
@@ -268,10 +322,15 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
       const { hit } = pick(e);
       if (hit) router.push(`/assets/${(hit.userData.device as SceneDevice).id}`);
     };
+    const onLeave = () => {
+      outline.visible = false;
+      setTag(null);
+      setHover(null);
+    };
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
-    renderer.domElement.addEventListener('pointerleave', () => setHover(null));
+    renderer.domElement.addEventListener('pointerleave', onLeave);
 
     const resize = new ResizeObserver(() => {
       const w = el.clientWidth;
@@ -283,14 +342,14 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
     });
     resize.observe(el);
 
-    // Critical servers pulse
+    // Critical servers blink
     let raf = 0;
     const clock = new THREE.Clock();
     const loop = () => {
       const t = clock.getElapsedTime();
-      for (const { mesh, device } of leds) {
+      for (const { mesh, device } of lights) {
         const m = mesh.material as THREE.MeshStandardMaterial;
-        m.emissiveIntensity = modeRef.current === 'status' && device.status === 'CRITICAL' ? 1.2 + Math.sin(t * 5) * 0.9 : 1.6;
+        m.emissiveIntensity = modeRef.current === 'status' && device.status === 'CRITICAL' ? 1.4 + Math.sin(t * 5) * 1.2 : 2.2;
       }
       controls.update();
       if (composer) composer.render();
@@ -308,11 +367,12 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);
+      renderer.domElement.removeEventListener('pointerleave', onLeave);
+      for (const t of tags.values()) (t.sprite.material as THREE.SpriteMaterial).map?.dispose();
       for (const d of disposables) d.dispose();
-      grid.geometry.dispose();
-      (grid.material as THREE.Material).dispose();
-      pool.geometry.dispose();
-      (pool.material as THREE.Material).dispose();
+      disposeFaces();
+      envMap.dispose();
+      pmrem.dispose();
       composer?.dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -322,11 +382,11 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
   const unplaced = scene.racks.reduce((s, r) => s + r.unplaced.length, 0);
 
   return (
-    <div className={cn('holo-panel hud-corners relative overflow-hidden', className)}>
+    <div className={cn('relative overflow-hidden rounded-xl border border-border bg-black', className)}>
       <div ref={host} className="absolute inset-0" />
       {/* Controls and legend */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-3 p-4">
-        <div className="pointer-events-auto flex gap-1 rounded-lg border border-cyan-400/20 bg-slate-950/60 p-1 backdrop-blur" role="tablist" aria-label="Colour servers by">
+        <div className="pointer-events-auto flex gap-1 rounded-lg border border-white/15 bg-black/60 p-1 backdrop-blur" role="tablist" aria-label="Colour servers by">
           {(
             [
               ['status', 'Status'],
@@ -334,12 +394,12 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
               ['power', 'Power'],
             ] as const
           ).map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn('rounded-md px-3 py-1.5 text-xs', mode === k ? 'bg-cyan-400/20 text-cyan-100' : 'text-cyan-100/60 hover:text-cyan-50')}>
+            <button key={k} role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn('rounded-md px-3 py-1.5 text-xs', mode === k ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white')}>
               {l}
             </button>
           ))}
         </div>
-        <div className="rounded-lg border border-cyan-400/20 bg-slate-950/60 px-3 py-2 text-[11px] text-cyan-100/80 backdrop-blur">
+        <div className="rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-[11px] text-white/80 backdrop-blur">
           {mode === 'status' ? (
             <span className="flex flex-wrap gap-3">
               {Object.entries({ Online: STATUS_COLOR.ONLINE, Degraded: STATUS_COLOR.DEGRADED, Critical: STATUS_COLOR.CRITICAL, Offline: STATUS_COLOR.OFFLINE, Maintenance: STATUS_COLOR.MAINTENANCE }).map(([n, c]) => (
@@ -357,8 +417,8 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
           )}
         </div>
       </div>
-      <p className="pointer-events-none absolute bottom-3 left-4 text-[11px] text-cyan-100/50">
-        Drag to turn · Ctrl + scroll to zoom · click a server to open it{unplaced ? ` · ${unplaced} server${unplaced === 1 ? '' : 's'} without a U position not shown` : ''}
+      <p className="pointer-events-none absolute bottom-3 left-4 rounded bg-black/50 px-2 py-0.5 text-[11px] text-white/60">
+        Drag to look around · Ctrl + scroll to zoom · click a server to open it{unplaced ? ` · ${unplaced} server${unplaced === 1 ? '' : 's'} without a U position not shown` : ''}
       </p>
       {hover && (
         <div className="pointer-events-none absolute z-10 min-w-[200px] rounded-lg border border-cyan-400/30 bg-slate-950/90 px-3 py-2 text-xs shadow-[0_0_20px_-4px_hsl(var(--neon-cyan)/0.6)] backdrop-blur" style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 600) - 220), top: hover.y + 14 }}>
