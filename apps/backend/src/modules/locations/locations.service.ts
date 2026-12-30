@@ -8,6 +8,10 @@ import { amps, layout } from './rack-layout';
 type Actor = { sub: string };
 const DOWN = new Set(['OFFLINE', 'CRITICAL']);
 const key = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+/** Racks in the order people count them: by room, then R1R1, R1R2 ... R1R10 (not R1R1, R1R10, R1R2). */
+export const byRackName = <T extends { name: string; room?: string | null }>(racks: T[]): T[] =>
+  [...racks].sort((a, b) => natural.compare((a.room ?? '').trim(), (b.room ?? '').trim()) || natural.compare(a.name.trim(), b.name.trim()));
 /** Worst first: the status a chassis without its own address shows for its nodes. */
 const SEVERITY = ['CRITICAL', 'OFFLINE', 'DEGRADED', 'MAINTENANCE', 'ONLINE', 'UNKNOWN'];
 const slotOrder = (s: string | null) => {
@@ -157,8 +161,9 @@ export class LocationsService {
   }
 
   async get(id: string, orgId: string) {
-    const l = await this.prisma.location.findFirst({ where: { id, organizationId: orgId }, include: { racks: { orderBy: [{ room: 'asc' }, { name: 'asc' }] } } });
+    const l = await this.prisma.location.findFirst({ where: { id, organizationId: orgId }, include: { racks: true } });
     if (!l) throw new NotFoundException('Location not found');
+    l.racks = byRackName(l.racks);
     const here = await this.assets(orgId, { datacenter: { equals: l.name, mode: 'insensitive' } });
     const watts = await this.watts(here.map((a) => a.id));
     const rackNames = new Set(l.racks.map((r) => key(r.name)));
@@ -192,8 +197,9 @@ export class LocationsService {
 
   /** Everything the 3D data-center view needs: each rack with its servers by U, status, power and intake air. */
   async scene(locationId: string, orgId: string) {
-    const l = await this.prisma.location.findFirst({ where: { id: locationId, organizationId: orgId }, include: { racks: { orderBy: [{ room: 'asc' }, { name: 'asc' }] } } });
+    const l = await this.prisma.location.findFirst({ where: { id: locationId, organizationId: orgId }, include: { racks: true } });
     if (!l) throw new NotFoundException('Location not found');
+    l.racks = byRackName(l.racks);
     const here = await this.assets(orgId, { datacenter: { equals: l.name, mode: 'insensitive' } });
     const ids = here.map((a) => a.id);
     const [watts, temps] = await Promise.all([this.watts(ids), this.inletTemps(ids)]);
@@ -363,7 +369,7 @@ export class LocationsService {
   /** Names for the pickers on the server page. */
   async names(orgId: string) {
     const locations = await this.prisma.location.findMany({ where: { organizationId: orgId }, select: { name: true, racks: { select: { name: true }, orderBy: { name: 'asc' } } }, orderBy: { name: 'asc' } });
-    return locations.map((l) => ({ name: l.name, racks: l.racks.map((r) => r.name) }));
+    return locations.map((l) => ({ name: l.name, racks: byRackName(l.racks).map((r) => r.name) }));
   }
 
   private async renamePolicies(orgId: string, scopeType: string, map: (v: string) => string) {

@@ -65,3 +65,12 @@ describe('Locations: multi-node chassis', () => {
     expect(scene.racks[0].devices.find((d) => d.id === 'ch')!.status).toBe('ONLINE');
   });
 });
+
+describe('Rack order', () => {
+  it('counts R1R2 before R1R10, grouped by room', async () => {
+    const { byRackName } = await import('./locations.service');
+    const racks = ['R1R10', 'R1R2', 'R2R1', 'R1R1', 'R2R10', 'R2R9'].map((name) => ({ name, room: '' }));
+    expect(byRackName(racks).map((r) => r.name)).toEqual(['R1R1', 'R1R2', 'R1R10', 'R2R1', 'R2R9', 'R2R10']);
+    expect(byRackName([{ name: 'A1', room: 'Hall 2' }, { name: 'B1', room: 'hall 10' }, { name: 'C1', room: 'Hall 2' }]).map((r) => r.name)).toEqual(['A1', 'C1', 'B1']);
+  });
+});

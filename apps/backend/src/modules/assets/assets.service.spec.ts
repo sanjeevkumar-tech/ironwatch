@@ -152,6 +152,39 @@ describe('AssetsService', () => {
   // findOne()
   // -------------------------------------------------------------------------
 
+  describe('findAll() default order', () => {
+    it('lists servers by IP address and shows a chassis with the worst status of its nodes', async () => {
+      const keys = [
+        { id: 'c1', hostname: 'Supermicro chassis R1R1 U13-17', ipAddress: null, ipmiAddress: null },
+        { id: 'a37', hostname: 'iDRAC 10.12.13.37', ipAddress: '10.12.13.37', ipmiAddress: null },
+        { id: 'a100', hostname: 'iLO 10.12.13.100', ipAddress: '10.12.13.100', ipmiAddress: null },
+        { id: 'a9', hostname: 'iLO 10.12.13.9', ipAddress: '10.12.13.9', ipmiAddress: null },
+      ];
+      const full = keys.map((k) => ({ ...k, assetType: k.id === 'c1' ? 'BLADE_CHASSIS' : 'SERVER', status: 'UNKNOWN' }));
+      prismaMock.asset.findMany
+        .mockResolvedValueOnce(keys)
+        .mockResolvedValueOnce(full)
+        .mockResolvedValueOnce([{ parentId: 'c1', status: 'ONLINE' }, { parentId: 'c1', status: 'OFFLINE' }]);
+
+      const res = await service.findAll('org-1', pagination({ sortBy: undefined, sortOrder: undefined }) as never);
+
+      expect(res.items.map((r) => r.id)).toEqual(['a9', 'a37', 'a100', 'c1']);
+      expect(res.total).toBe(4);
+      expect(res.items.find((r) => r.id === 'c1')?.status).toBe('OFFLINE');
+    });
+
+    it('pages after ordering', async () => {
+      const keys = ['10.0.0.3', '10.0.0.1', '10.0.0.2'].map((ip) => ({ id: ip, hostname: ip, ipAddress: ip, ipmiAddress: null }));
+      prismaMock.asset.findMany.mockResolvedValueOnce(keys).mockImplementationOnce(async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.map((id) => ({ id, assetType: 'SERVER', status: 'ONLINE', ipAddress: id, ipmiAddress: null })),
+      );
+
+      const res = await service.findAll('org-1', pagination({ sortBy: undefined, limit: 2, skip: 2, page: 2 }) as never);
+
+      expect(res.items.map((r) => r.id)).toEqual(['10.0.0.3']);
+    });
+  });
+
   describe('findOne()', () => {
     it('returns the asset with all relations included', async () => {
       prismaMock.asset.findFirst.mockResolvedValue(sampleAsset);

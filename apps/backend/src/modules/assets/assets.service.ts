@@ -7,6 +7,10 @@ import { PaginationDto, paginate, sortOf } from '../../common/dto/pagination.dto
 const ASSET_SORT_FIELDS = ['createdAt', 'updatedAt', 'hostname', 'ipAddress', 'ipmiAddress', 'status', 'vendor', 'model', 'serialNumber', 'datacenter', 'rack', 'assetType', 'lastSeenAt'] as const;
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
 import { AuditService } from '../audit/audit.service';
+import { bySerial } from '../../common/utils/serial-order';
+
+/** Worst first: a chassis without its own address shows the first of these that one of its nodes has. */
+const CHASSIS_SEVERITY: AssetStatus[] = ['CRITICAL', 'OFFLINE', 'DEGRADED', 'MAINTENANCE', 'ONLINE'];
 import { AccessService } from '../../common/access/access.service';
 import { agentForAddress, isPrivateAddress } from '../../common/utils/network-policy';
 import { bmcHostOf, impliedAddresses } from '../../common/utils/bmc-host';
@@ -69,15 +73,32 @@ export class AssetsService {
     const scope = await this.access.assetWhere();
     const scoped: Prisma.AssetWhereInput = Object.keys(scope).length ? { AND: [where, scope] } : where;
 
+    const include = {
+      agent: { select: { id: true, name: true, location: true } },
+      _count: {
+        select: { metrics: true, eventLogs: true, alertEvents: true },
+      },
+    } satisfies Prisma.AssetInclude;
+
+    // Without a chosen column, or sorted by IP: in address order (10.12.13.9 before .10), which the
+    // database cannot do on text columns. Only ids and addresses are read for all rows, then one page.
+    const sortBy = pagination.sortBy && (ASSET_SORT_FIELDS as readonly string[]).includes(pagination.sortBy) ? pagination.sortBy : undefined;
+    if (!sortBy || sortBy === 'ipAddress' || sortBy === 'ipmiAddress') {
+      const keys = await this.prisma.asset.findMany({ where: scoped, select: { id: true, hostname: true, ipAddress: true, ipmiAddress: true } });
+      const ordered = sortBy === 'ipmiAddress' ? bySerial(keys.map((k) => ({ ...k, ipAddress: k.ipmiAddress }))) : bySerial(keys);
+      if (sortBy && pagination.sortOrder === 'desc') ordered.reverse();
+      const skip = pagination.skip ?? 0;
+      const ids = ordered.slice(skip, skip + (pagination.limit || 20)).map((k) => k.id);
+      const rows = await this.prisma.asset.findMany({ where: { id: { in: ids } }, include });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const page = ids.map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => !!r);
+      return paginate(await this.withChassisStatus(page), keys.length, pagination);
+    }
+
     const [items, total] = await Promise.all([
       this.prisma.asset.findMany({
         where: scoped,
-        include: {
-          agent: { select: { id: true, name: true, location: true } },
-          _count: {
-            select: { metrics: true, eventLogs: true, alertEvents: true },
-          },
-        },
+        include,
         orderBy: sortOf(pagination, ASSET_SORT_FIELDS),
         skip: pagination.skip,
         take: pagination.limit,
@@ -85,7 +106,22 @@ export class AssetsService {
       this.prisma.asset.count({ where: scoped }),
     ]);
 
-    return paginate(items, total, pagination);
+    return paginate(await this.withChassisStatus(items), total, pagination);
+  }
+
+  /**
+   * A chassis with no management address of its own is never polled, so it would stay UNKNOWN: it shows
+   * the worst status among its nodes instead, as in the rack views.
+   */
+  private async withChassisStatus<T extends { id: string; assetType: string; status: AssetStatus; ipAddress: string | null; ipmiAddress: string | null }>(rows: T[]): Promise<T[]> {
+    const silent = rows.filter((r) => r.assetType === 'BLADE_CHASSIS' && !r.ipAddress?.trim() && !r.ipmiAddress?.trim());
+    if (!silent.length) return rows;
+    const kids = await this.prisma.asset.findMany({ where: { parentId: { in: silent.map((r) => r.id) } }, select: { parentId: true, status: true } });
+    return rows.map((r) => {
+      if (!silent.includes(r)) return r;
+      const status = CHASSIS_SEVERITY.find((s) => kids.some((k) => k.parentId === r.id && k.status === s));
+      return status ? { ...r, status } : r;
+    });
   }
 
   async findOne(id: string, orgId: string) {
