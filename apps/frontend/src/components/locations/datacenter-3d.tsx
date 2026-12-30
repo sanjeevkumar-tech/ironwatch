@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -77,6 +77,26 @@ function colorFor(d: SceneDevice, mode: Mode, maxW: number) {
 }
 
 /**
+ * Rows of racks, front row first. Racks named like R1R5 (row 1, rack 5) are put in their row and order by name,
+ * whatever their room says (rooms are typed by hand: "1St Floor", "1st", empty); others are grouped by room.
+ */
+export function rackRows(racks: SceneRack[]): SceneRack[][] {
+  const rows = new Map<string, Array<{ rack: SceneRack; n: number }>>();
+  for (const rack of racks) {
+    const m = /^R(\d+)\s*R(\d+)$/i.exec(rack.name.trim());
+    const key = m ? `row ${Number(m[1]).toString().padStart(3, '0')}` : `room ${(rack.room ?? '').trim().toLowerCase()}`;
+    rows.set(key, [...(rows.get(key) ?? []), { rack, n: m ? Number(m[2]) : Number.NaN }]);
+  }
+  return [...rows.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, list]) =>
+      list
+        .sort((a, b) => (Number.isNaN(a.n) || Number.isNaN(b.n) ? a.rack.name.localeCompare(b.rack.name, undefined, { numeric: true }) : a.n - b.n))
+        .map((x) => x.rack),
+    );
+}
+
+/**
  * The location as a 3D room of real-looking racks: open steel frames with green side panels on a perforated
  * raised floor, every server at its U position with a front panel in its maker's style, a status light and a
  * status strip on its rack ear (coloured by status, intake temperature or power). Drag to turn, Ctrl + scroll to
@@ -88,12 +108,25 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
   const [mode, setMode] = useState<Mode>('status');
   const modeRef = useRef<Mode>('status');
   const recolor = useRef<() => void>(() => undefined);
+  // Which row the camera stands in front of (rows in front of it are hidden); -1 = all rows from above
+  const [focus, setFocus] = useState(0);
+  const focusRef = useRef(0);
+  const applyFocus = useRef<() => void>(() => undefined);
+  const rowNames = useMemo(
+    () => rackRows(scene.racks).map((row, i) => /^R(\d+)\s*R\d+$/i.exec(row[0]?.name.trim() ?? '')?.[1] ? `R${Number(/^R(\d+)/i.exec(row[0].name.trim())![1])}` : row[0]?.room?.trim() || `Row ${i + 1}`),
+    [scene],
+  );
   const [hover, setHover] = useState<{ d: SceneDevice; rack: string; x: number; y: number } | null>(null);
 
   useEffect(() => {
     modeRef.current = mode;
     recolor.current();
   }, [mode]);
+
+  useEffect(() => {
+    focusRef.current = focus;
+    applyFocus.current();
+  }, [focus]);
 
   useEffect(() => {
     const el = host.current;
@@ -132,9 +165,7 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
     world.add(rim);
 
     // Layout: one row per hall, racks side by side, cold aisle between rows
-    const rows = new Map<string, SceneRack[]>();
-    for (const r of scene.racks) rows.set(r.room ?? '', [...(rows.get(r.room ?? '') ?? []), r]);
-    const rowList = [...rows.values()];
+    const rowList = rackRows(scene.racks);
     const longest = Math.max(1, ...rowList.map((r) => r.length));
     const totalW = longest * (RACK_W + GAP);
     const totalD = rowList.length * (RACK_D + AISLE) - AISLE;
@@ -177,8 +208,15 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
       return m;
     };
 
+    const rowGroups: THREE.Group[] = [];
+    const rowZ: number[] = [];
     rowList.forEach((row, ri) => {
-      const z = ri * (RACK_D + AISLE) - totalD / 2 + RACK_D / 2;
+      // First row (R1) nearest the camera, the others behind it
+      const z = totalD / 2 - RACK_D / 2 - ri * (RACK_D + AISLE);
+      const rowGroup = new THREE.Group();
+      world.add(rowGroup);
+      rowGroups.push(rowGroup);
+      rowZ.push(z);
       row.forEach((rack, ci) => {
         const x = ci * (RACK_W + GAP) - totalW / 2 + RACK_W / 2;
         const h = rack.heightU * U + PLINTH + 0.1;
@@ -264,7 +302,7 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
             g.add(warn);
           }
         }
-        world.add(g);
+        rowGroup.add(g);
       });
     });
 
@@ -283,10 +321,23 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
     const fitW = (totalW / 2 + 0.3) / Math.tan(hFov / 2);
     const fitH = (tallest / 2 + 0.35) / Math.tan(vFov / 2);
-    const dist = Math.max(2.4, fitW, fitH) + totalD / 2;
-    camera.position.set(0, tallest * 0.55, dist);
+    const fit = Math.max(2.4, fitW, fitH);
+    const dist = fit + totalD / 2;
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, tallest * 0.48, 0);
+    // In front of one row, like standing in its cold aisle (rows in front of it hidden), or all rows from above
+    applyFocus.current = () => {
+      const f = Math.min(focusRef.current, rowList.length - 1);
+      rowGroups.forEach((g, ri) => (g.visible = f < 0 || ri >= f));
+      if (f < 0) {
+        camera.position.set(0, tallest * 0.55 + totalD * 0.75, dist + totalD * 0.35);
+        controls.target.set(0, tallest * 0.48, 0);
+      } else {
+        camera.position.set(0, tallest * 0.55, rowZ[f] + RACK_D / 2 + fit);
+        controls.target.set(0, tallest * 0.48, rowZ[f]);
+      }
+      controls.update();
+    };
+    applyFocus.current();
     controls.enableDamping = true;
     // The page scrolls normally; Ctrl / ⌘ + scroll zooms the room
     controls.enableZoom = false;
@@ -328,7 +379,8 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       ray.setFromCamera(pointer, camera);
-      return { hit: ray.intersectObjects(pickables, false)[0]?.object as THREE.Mesh | undefined, rect };
+      const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+      return { hit: ray.intersectObjects(pickables, false).find((i) => shown(i.object))?.object as THREE.Mesh | undefined, rect };
     };
     const onMove = (e: PointerEvent) => {
       const { hit, rect } = pick(e);
@@ -430,6 +482,18 @@ export function Datacenter3D({ scene, className }: { scene: Scene; className?: s
             </button>
           ))}
         </div>
+        {rowNames.length > 1 && (
+          <div className="pointer-events-auto flex gap-1 rounded-lg border border-white/15 bg-black/60 p-1 backdrop-blur" role="tablist" aria-label="Stand in front of row">
+            {rowNames.map((n, i) => (
+              <button key={n + i} role="tab" aria-selected={focus === i} onClick={() => setFocus(i)} className={cn('rounded-md px-3 py-1.5 text-xs', focus === i ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white')}>
+                {n}
+              </button>
+            ))}
+            <button role="tab" aria-selected={focus === -1} onClick={() => setFocus(-1)} className={cn('rounded-md px-3 py-1.5 text-xs', focus === -1 ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white')}>
+              All
+            </button>
+          </div>
+        )}
         <div className="rounded-lg border border-white/15 bg-black/60 px-3 py-2 text-[11px] text-white/80 backdrop-blur">
           {mode === 'status' ? (
             <span className="flex flex-wrap gap-3">
