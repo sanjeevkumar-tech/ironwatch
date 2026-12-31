@@ -6,7 +6,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
-import { MAINTENANCE_SCOPES, MaintenanceService } from './maintenance.service';
+import { LONG_DOWN_HOURS, MAINTENANCE_SCOPES, MaintenanceService } from './maintenance.service';
 
 class CreateMaintenanceDto {
   @IsString() @MinLength(2) @MaxLength(120) title: string;
@@ -28,6 +28,13 @@ export class MaintenanceController {
   @ApiOperation({ summary: 'Active and planned windows (when=current) or finished and cancelled ones (when=past)' })
   list(@OrganizationId() orgId: string, @Query('when') when?: string) {
     return this.maintenance.list(orgId, when === 'past' ? 'past' : 'current');
+  }
+
+  @Get('long-down')
+  @ApiOperation({ summary: 'Servers offline for 2+ hours (or ?hours=), with the end of any maintenance window that already covers them' })
+  longDown(@OrganizationId() orgId: string, @Query('hours') hours?: string) {
+    const h = Number(hours);
+    return this.maintenance.longDown(orgId, Number.isFinite(h) && h >= 1 && h <= 168 ? h : LONG_DOWN_HOURS);
   }
 
   @Get('assets/:assetId')

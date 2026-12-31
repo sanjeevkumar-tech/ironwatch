@@ -32,6 +32,23 @@ describe('MaintenanceService', () => {
     expect(await service.windowFor('o1', { id: 'c', datacenter: 'DC3' })).toBeNull();
   });
 
+  it('lists servers down for 2+ hours in IP order, with the window that already covers them', async () => {
+    const old = new Date(Date.now() - 3 * hour);
+    prisma.asset.findMany = jest.fn().mockResolvedValue([
+      { id: 'b', hostname: 'b', ipAddress: '10.0.0.10', ipmiAddress: null, lastSeenAt: old, createdAt: old, datacenter: 'DC2', rack: null, tags: [] },
+      { id: 'a', hostname: 'a', ipAddress: '10.0.0.9', ipmiAddress: null, lastSeenAt: null, createdAt: old, datacenter: 'DC1', rack: null, tags: [] },
+    ]);
+    const endsAt = new Date(Date.now() + hour);
+    prisma.maintenanceWindow.findMany.mockResolvedValue([win({ scopeType: 'datacenter', scopeValues: ['DC2'], endsAt })]);
+    const rows = await service.longDown('o1');
+    expect(rows.map((r) => r.id)).toEqual(['a', 'b']);
+    expect(rows[0]).toMatchObject({ downSince: old, maintenanceUntil: null });
+    expect(rows[1].maintenanceUntil).toEqual(endsAt);
+    const where = prisma.asset.findMany.mock.calls[0][0].where;
+    expect(where.status).toBe('OFFLINE');
+    expect(where.OR[0].lastSeenAt.lt.getTime()).toBeLessThanOrEqual(Date.now() - 2 * hour);
+  });
+
   it('refuses windows that end before they start, are over, or last too long', async () => {
     const user = { sub: 'u1' };
     const at = (h: number) => new Date(Date.now() + h * hour).toISOString();

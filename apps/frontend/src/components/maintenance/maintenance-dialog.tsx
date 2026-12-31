@@ -26,7 +26,20 @@ const inputCls = 'w-full rounded-lg border border-border bg-background px-3 py-2
 const local = (d: Date) => format(d, "yyyy-MM-dd'T'HH:mm");
 
 /** Plan work: alerts for the chosen servers are paused until the window ends. */
-export function MaintenanceDialog({ open, onOpenChange, preset }: { open: boolean; onOpenChange: (o: boolean) => void; preset?: MaintenancePreset }) {
+export function MaintenanceDialog({
+  open,
+  onOpenChange,
+  preset,
+  defaultTitle = '',
+  defaultHours = 2,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  preset?: MaintenancePreset;
+  /** Filled in when the dialog opens, e.g. for servers that are already down */
+  defaultTitle?: string;
+  defaultHours?: number;
+}) {
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -39,15 +52,15 @@ export function MaintenanceDialog({ open, onOpenChange, preset }: { open: boolea
 
   useEffect(() => {
     if (!open) return;
-    setTitle('');
+    setTitle(defaultTitle);
     setNotes('');
     setStartNow(true);
     setStart(local(addHours(new Date(), 1)));
-    setHours(2);
-    setEnd(local(addHours(new Date(), 3)));
+    setHours(defaultHours);
+    setEnd(local(addHours(new Date(), defaultHours + 1)));
     setScopeType('datacenter');
     setValues('');
-  }, [open]);
+  }, [open, defaultTitle, defaultHours]);
 
   const startsAt = startNow ? new Date() : new Date(start);
   const endsAt = hours === 'custom' ? new Date(end) : addHours(startsAt, hours);

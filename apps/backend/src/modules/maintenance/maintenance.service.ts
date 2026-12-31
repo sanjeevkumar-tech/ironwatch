@@ -1,13 +1,16 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { MaintenanceWindow } from '@prisma/client';
+import { AssetStatus, MaintenanceWindow } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { AssetFacts, policyMatches, policyWhere } from '../../common/access/access-rules';
 import { AuditService } from '../audit/audit.service';
 import { EventsGateway } from '../events/events.gateway';
+import { bySerial } from '../../common/utils/serial-order';
 
 export const MAINTENANCE_SCOPES = ['all', 'assets', 'datacenter', 'rack', 'tag', 'customer'] as const;
 const MAX_DAYS = 30;
+/** A server down this long gets a Maintenance button in the server list. */
+export const LONG_DOWN_HOURS = 2;
 /** A window covers servers the same way an access policy does. */
 const scope = (w: { scopeType: string; scopeValues: string[] }) => ({ scopeType: w.scopeType, scopeValues: w.scopeValues, actions: [] });
 
@@ -92,6 +95,32 @@ export class MaintenanceService {
       orderBy: { startsAt: 'asc' },
     });
     return rows.filter((w) => policyMatches(scope(w), asset)).map((w) => ({ id: w.id, title: w.title, startsAt: w.startsAt, endsAt: w.endsAt, active: w.startsAt <= new Date() }));
+  }
+
+  /**
+   * Servers that have been down (OFFLINE) for at least `hours`: not answering since lastSeenAt, or never answered and
+   * added before then. Each row says until when an active window already covers it, so the list can offer
+   * "Maintenance" only where it is still needed.
+   */
+  async longDown(orgId: string, hours = LONG_DOWN_HOURS) {
+    await this.access.assertUnrestricted();
+    const since = new Date(Date.now() - hours * 3_600_000);
+    const rows = await this.prisma.asset.findMany({
+      where: {
+        organizationId: orgId,
+        status: AssetStatus.OFFLINE,
+        OR: [{ lastSeenAt: { lt: since } }, { lastSeenAt: null, createdAt: { lt: since } }],
+      },
+      select: { id: true, hostname: true, ipAddress: true, ipmiAddress: true, lastSeenAt: true, createdAt: true, customerId: true, datacenter: true, rack: true, tags: true },
+      take: 1000,
+    });
+    const windows = rows.length ? await this.activeWindows(orgId).catch(() => [] as MaintenanceWindow[]) : [];
+    const now = Date.now();
+    const live = windows.filter((w) => w.startsAt.getTime() <= now && w.endsAt.getTime() > now);
+    return bySerial(rows).map((a) => {
+      const until = live.filter((w) => policyMatches(scope(w), a)).reduce<Date | null>((max, w) => (!max || w.endsAt > max ? w.endsAt : max), null);
+      return { id: a.id, hostname: a.hostname, ipAddress: a.ipAddress || a.ipmiAddress || null, lastSeenAt: a.lastSeenAt, downSince: a.lastSeenAt ?? a.createdAt, maintenanceUntil: until };
+    });
   }
 
   async create(orgId: string, user: { sub: string; name?: string }, input: MaintenanceInput) {

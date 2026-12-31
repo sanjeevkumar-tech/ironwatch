@@ -15,6 +15,7 @@ import { DataCenterLoader } from '@/components/ui/data-center-loader';
 import { ImportAssetsDialog } from '@/components/assets/import-assets-dialog';
 import { BulkEditDialog } from '@/components/assets/bulk-edit-dialog';
 import { MaintenanceDialog } from '@/components/maintenance/maintenance-dialog';
+import { LongDownAction, LongDownBanner, useLongDown, type LongDownServer } from '@/components/maintenance/long-down';
 import { AddDeviceWizard } from '@/components/assets/add-device-wizard';
 import { EmptyState } from '@/components/ui/empty-state';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -128,6 +129,12 @@ export default function AssetsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
+  /** Servers down 2+ hours that the Maintenance dialog is open for */
+  const [downPlan, setDownPlan] = useState<{ ids: string[]; label: string } | null>(null);
+  const longDown = useLongDown();
+  const downById = new Map((longDown.data ?? []).map((s) => [s.id, s]));
+  const planFor = (servers: LongDownServer[]) =>
+    setDownPlan({ ids: servers.map((s) => s.id), label: servers.length === 1 ? servers[0].hostname : `${servers.length} servers down for over 2 hours` });
 
   const filters: AssetFilters = {
     page,
@@ -268,6 +275,19 @@ export default function AssetsPage() {
         )}
       </div>
 
+      <LongDownBanner
+        servers={longDown.data ?? []}
+        onShow={() => { setStatusFilter('OFFLINE'); setPage(1); }}
+        onPlanAll={() => planFor((longDown.data ?? []).filter((s) => !s.maintenanceUntil))}
+      />
+      <MaintenanceDialog
+        open={!!downPlan}
+        onOpenChange={(o) => { if (!o) setDownPlan(null); }}
+        preset={downPlan ? { scopeType: 'assets', scopeValues: downPlan.ids, label: downPlan.label } : undefined}
+        defaultTitle="Server down, being fixed"
+        defaultHours={24}
+      />
+
       {/* Bulk actions */}
       {selectedIds.size > 0 && (
         <div className="flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-2">
@@ -363,6 +383,11 @@ export default function AssetsPage() {
                       {[asset.vendor, asset.model].filter(Boolean).join(' ') || 'Model unknown'}
                       {asset.lastSeen && <> · seen {formatDistanceToNow(new Date(asset.lastSeen), { addSuffix: true })}</>}
                     </div>
+                    {downById.has(asset.id) && (
+                      <div className="mt-1.5">
+                        <LongDownAction server={downById.get(asset.id)} onPlan={(d) => planFor([d])} />
+                      </div>
+                    )}
                   </div>
                 </li>
               ))}
@@ -425,12 +450,16 @@ export default function AssetsPage() {
                         : '—'}
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        onClick={() => handleDelete(asset.id, asset.hostname)}
-                        className="invisible rounded-md p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-colors group-hover:visible"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center justify-end gap-1">
+                        <LongDownAction server={downById.get(asset.id)} onPlan={(d) => planFor([d])} />
+                        <button
+                          onClick={() => handleDelete(asset.id, asset.hostname)}
+                          aria-label={`Delete ${asset.hostname}`}
+                          className="invisible rounded-md p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-colors group-hover:visible"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
